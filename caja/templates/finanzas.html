@@ -1,0 +1,139 @@
+{% load static caja_dinero %}<!doctype html>
+<html lang="es-EC">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual">
+  <title>Finanzas | {{ ctx.empresa }}</title>
+  <link rel="stylesheet" href="{% static 'caja/caja.css' %}">
+  <link rel="stylesheet" href="{% static 'caja/finanzas.css' %}">
+  <link rel="stylesheet" href="{% static 'caja/tablet.css' %}">
+  <link rel="icon" href="{% static 'caja/favicon.svg' %}" type="image/svg+xml">
+</head>
+<body>
+{% include 'iconos.html' %}
+<header class="topbar gestion-top">
+  <div class="fin-marca"><span class="fin-icon"><svg aria-hidden="true"><use href="#i-finanzas"/></svg></span><div><h1>Finanzas</h1><p class="muted">{{ ctx.empresa }} · {{ ctx.local.nombre }}</p></div></div>
+  <div class="top-meta"><span class="demo-badge"><i></i> Modo demo</span><a class="secondary" href="{% url 'caja' %}">Punto de venta</a></div>
+</header>
+<main class="gestion finanzas">
+  {% if restringido %}
+  <p class="notice error">Esta área está disponible para Caja o Administración.</p>
+  {% else %}
+  <nav class="fin-navegacion" aria-label="Áreas de Finanzas">
+    <a href="{% url 'finanzas' %}" {% if vista == 'caja' %}aria-current="page"{% endif %}><svg aria-hidden="true"><use href="#i-efectivo"/></svg>Caja diaria</a>
+    <a href="{% url 'finanzas' %}?vista=reportes" {% if vista == 'reportes' %}aria-current="page"{% endif %}><svg aria-hidden="true"><use href="#i-finanzas"/></svg>Reportes de ventas</a>
+  </nav>
+  {% if mensaje %}<p class="notice" role="status">{{ mensaje }}</p>{% endif %}
+  {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+
+  {% if vista == 'caja' %}
+  <section class="surface fin-cabecera">
+    <div><h2>Caja diaria</h2><p class="muted">{{ ctx.punto }} · {{ fecha|date:'l j \d\e F \d\e Y' }}</p></div>
+    <form method="get" class="fin-filtro">
+      <label>Jornada <input type="date" name="fecha" value="{{ fecha|date:'Y-m-d' }}" min="1900-01-01" max="{{ hoy|date:'Y-m-d' }}" required></label>
+      <button class="secondary" type="submit">Consultar</button>
+      {% if fecha != hoy %}<a class="secondary" href="{% url 'finanzas' %}?fecha={{ hoy|date:'Y-m-d' }}">Hoy</a>{% endif %}
+    </form>
+    {% if cierre %}<span class="pill available">Jornada cerrada</span>{% elif turno_anterior %}<span class="pill low">Cierre pendiente</span>{% elif turno %}<span class="pill available">Turno abierto</span>{% elif balance.turnos %}<span class="pill low">Por consolidar</span>{% else %}<span class="pill">Sin turno</span>{% endif %}
+  </section>
+  {% if turno_anterior %}<p class="notice error">Este turno quedó abierto en una jornada anterior. Ciérralo para poder abrir caja y cobrar hoy.</p>{% endif %}
+  {% if otra_fecha %}<p class="notice">Hay un turno abierto el {{ otra_fecha|date:'d/m/Y' }}. <a href="{% url 'finanzas' %}?fecha={{ otra_fecha|date:'Y-m-d' }}">Ver turno abierto</a></p>{% endif %}
+
+  <div class="fin-metricas" aria-label="Balance de la jornada">
+    <article class="stat surface fin-metrica-principal"><span>Efectivo esperado</span><strong>{{ balance.esperado|usd }}</strong><p>{{ balance.turnos }} turno{{ balance.turnos|pluralize }} en la jornada</p></article>
+    <article class="stat surface"><span>Efectivo contado</span><strong>{% if cierre or balance.turnos and not turno %}{{ balance.contado|usd }}{% else %}—{% endif %}</strong><p>{% if turno %}Se registra al cerrar el turno{% elif cierre %}Cierre diario registrado{% else %}Conteos de turnos cerrados{% endif %}</p></article>
+    <article class="stat surface"><span>Diferencia de caja</span><strong class="{% if cierre and balance.diferencia < 0 %}fin-negativo{% elif cierre and balance.diferencia > 0 %}fin-positivo{% endif %}">{% if cierre or balance.turnos and not turno %}{{ balance.diferencia|usd }}{% else %}—{% endif %}</strong><p>Contado menos esperado</p></article>
+  </div>
+
+  {% if turno or puede_abrir or balance.turnos and not cierre %}
+  <section class="fin-acciones" aria-label="Operaciones de caja">
+    {% if turno %}
+      {% if not turno_anterior %}
+      <article class="surface gestion-box"><div><h2>Movimiento de efectivo</h2><p class="muted">Turno #{{ turno.pk }} · saldo {{ saldo_turno|usd }}</p></div>
+        <form action="{% url 'finanzas' %}" method="post" class="gestion-form caja-form fin-form">
+          {% csrf_token %}<input type="hidden" name="accion" value="movimiento"><input type="hidden" name="sesion" value="{{ turno.pk }}"><input type="hidden" name="fecha_operativa" value="{{ fecha|date:'Y-m-d' }}">
+          <div class="form-grid"><label>Tipo<select name="tipo"><option value="ingreso">Ingreso</option><option value="retiro">Retiro</option><option value="gasto">Gasto</option></select></label><label>Monto (USD)<input name="monto" type="number" min="0.01" max="1000000" step="0.01" required></label></div>
+          <label>Motivo<input name="motivo" maxlength="200" required></label><div><button class="secondary" type="submit">Registrar movimiento</button></div>
+        </form>
+      </article>
+      {% endif %}
+      <article class="surface gestion-box"><div><h2>Cerrar caja del día</h2><p class="muted">Efectivo esperado en este turno {{ saldo_turno|usd }}</p></div>
+        <form action="{% url 'finanzas' %}" method="post" class="gestion-form caja-form fin-form">
+          {% csrf_token %}<input type="hidden" name="sesion" value="{{ turno.pk }}"><input type="hidden" name="fecha_operativa" value="{{ fecha|date:'Y-m-d' }}">
+          <label>Efectivo contado (USD)<input name="monto" type="number" min="0" max="1000000" step="0.01" inputmode="decimal" required></label>
+          <div class="form-actions"><button class="primary" name="accion" value="cerrar_dia">Cerrar caja del día</button>{% if not turno_anterior %}<button class="secondary" name="accion" value="cerrar">Cerrar solo el turno</button>{% endif %}</div>
+        </form>
+      </article>
+    {% else %}
+      {% if puede_abrir %}<article class="surface gestion-box"><div><h2>Abrir caja</h2><p class="muted">Ingresa el efectivo con el que comienza el turno.</p></div>
+        <form action="{% url 'finanzas' %}" method="post" class="gestion-form caja-form fin-form">
+          {% csrf_token %}<input type="hidden" name="accion" value="abrir"><input type="hidden" name="fecha_operativa" value="{{ hoy|date:'Y-m-d' }}">
+          <label>Fondo inicial (USD)<input name="monto" type="number" min="0" max="1000000" step="0.01" inputmode="decimal" value="0" required></label><div><button class="primary" type="submit">Abrir turno</button></div>
+        </form>
+      </article>{% endif %}
+      {% if balance.turnos and not cierre %}<article class="surface gestion-box"><div><h2>Consolidar jornada</h2><p class="muted">El cierre reúne los conteos de todos los turnos de esta fecha.</p></div>
+        <form action="{% url 'finanzas' %}" method="post">{% csrf_token %}<input type="hidden" name="accion" value="cerrar_dia"><input type="hidden" name="fecha_operativa" value="{{ fecha|date:'Y-m-d' }}"><button class="primary" type="submit">Registrar cierre diario</button></form>
+      </article>{% endif %}
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% if balance.turnos %}
+  <section class="surface gestion-box">
+    <div class="section-head"><div><h2>Composición del efectivo</h2>{% if cierre %}<p>Cierre registrado por {{ cierre.operador }} el {{ cierre.registrado|date:'d/m/Y H:i' }}.</p>{% endif %}</div></div>
+    <dl class="fin-cifras">
+      <div><dt>Fondo inicial de los turnos</dt><dd>{{ balance.fondo|usd }}</dd></div><div><dt>Ventas en efectivo</dt><dd>{{ balance.venta|usd }}</dd></div>
+      <div><dt>Ingresos</dt><dd>{{ balance.ingreso|usd }}</dd></div><div><dt>Retiros</dt><dd>{{ balance.retiro|usd }}</dd></div>
+      <div><dt>Gastos</dt><dd>{{ balance.gasto|usd }}</dd></div><div><dt>Devoluciones</dt><dd>{{ balance.devolucion|usd }}</dd></div>
+    </dl>
+  </section>
+  {% endif %}
+  <section class="surface gestion-box"><h2>Turnos de la jornada</h2><div class="table-wrap"><table><thead><tr><th>Turno</th><th>Operador</th><th>Apertura</th><th>Cierre</th><th>Fondo</th><th>Esperado</th><th>Contado</th><th>Diferencia</th></tr></thead><tbody>
+    {% for turno_lista in turnos %}<tr><th scope="row">#{{ turno_lista.pk }}</th><td>{{ turno_lista.operador }}</td><td>{{ turno_lista.fecha_apertura|date:'d/m H:i' }}</td><td>{{ turno_lista.fecha_cierre|date:'d/m H:i'|default:'Abierto' }}</td><td>{{ turno_lista.monto_inicial|usd }}</td><td>{{ turno_lista.monto_esperado|usd }}</td><td>{{ turno_lista.monto_contado|usd }}</td><td>{{ turno_lista.diferencia|usd }}</td></tr>{% empty %}<tr><td class="table-empty" colspan="8">No hay turnos registrados para esta jornada.</td></tr>{% endfor %}
+  </tbody></table></div></section>
+
+  <details class="surface fin-detalle" {% if movimientos %}open{% endif %}><summary>Movimientos recientes de la jornada</summary><div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Turno</th><th>Tipo</th><th>Motivo</th><th>Operador</th><th>Importe</th></tr></thead><tbody>
+    {% for mov in movimientos %}<tr><td>{{ mov.fecha|date:'d/m H:i' }}</td><td>#{{ mov.sesion_id }}</td><td>{{ mov.get_tipo_display }}</td><td>{{ mov.motivo }}</td><td>{{ mov.operador }}</td><td>{{ mov.monto|usd }}</td></tr>{% empty %}<tr><td class="table-empty" colspan="6">Esta jornada aún no tiene movimientos.</td></tr>{% endfor %}
+  </tbody></table></div></details>
+  <section class="surface gestion-box"><h2>Cierres diarios recientes</h2><div class="table-wrap"><table><thead><tr><th>Jornada</th><th>Turnos</th><th>Esperado</th><th>Contado</th><th>Diferencia</th><th>Operador</th></tr></thead><tbody>
+    {% for registro in cierres_recientes %}<tr><th scope="row"><a class="fin-enlace" href="{% url 'finanzas' %}?fecha={{ registro.fecha|date:'Y-m-d' }}">{{ registro.fecha|date:'d/m/Y' }}</a></th><td>{{ registro.balance.turnos }}</td><td>{{ registro.balance.esperado|usd }}</td><td>{{ registro.balance.contado|usd }}</td><td>{{ registro.balance.diferencia|usd }}</td><td>{{ registro.operador }}</td></tr>{% empty %}<tr><td class="table-empty" colspan="6">Los cierres diarios aparecerán aquí.</td></tr>{% endfor %}
+  </tbody></table></div></section>
+
+  {% else %}
+  <section class="surface fin-cabecera fin-reporte-cabecera">
+    <div><h2>Reporte de ventas</h2><p class="muted">{{ inicio|date:'j M Y' }}{% if inicio != ultimo %} al {{ ultimo|date:'j M Y' }}{% endif %} · {{ ctx.local.nombre }}</p></div>
+    <form method="get" class="fin-filtro"><input type="hidden" name="vista" value="reportes"><input type="hidden" name="periodo" value="{{ periodo }}"><label>Fecha de referencia <input type="date" name="fecha" value="{{ fecha|date:'Y-m-d' }}" min="1900-01-01" max="9998-12-31" required></label><button class="secondary" type="submit">Consultar</button></form>
+    <div class="fin-periodo">
+      <nav class="gestion-tabs" aria-label="Período del reporte">{% for codigo, etiqueta, url in periodos %}<a class="chip" href="{{ url }}" {% if periodo == codigo %}aria-current="page"{% endif %}>{{ etiqueta }}</a>{% endfor %}</nav>
+      <nav class="form-actions" aria-label="Cambiar período">{% if anterior %}<a class="secondary" href="{{ anterior }}">Anterior</a>{% endif %}{% if actual %}<a class="secondary" href="{{ actual }}">Período actual</a>{% endif %}{% if siguiente %}<a class="secondary" href="{{ siguiente }}">Siguiente</a>{% endif %}</nav>
+    </div>
+  </section>
+  <div class="fin-metricas fin-ventas-metricas" aria-label="Totales de ventas">
+    <article class="stat surface fin-metrica-principal"><span>Total neto cobrado</span><strong>{{ neto|usd }}</strong><p>Cobros menos devoluciones</p></article>
+    <article class="stat surface"><span>Ventas cobradas</span><strong>{{ totales.ventas }}</strong><p>Total original {{ totales.cobrado|usd }}</p></article>
+    <article class="stat surface"><span>Devoluciones</span><strong>{{ totales.devuelto|usd }}</strong><p>{{ totales.notas }} nota{{ totales.notas|pluralize }} de crédito</p></article>
+    <article class="stat surface"><span>Ticket promedio</span><strong>{{ ticket|usd }}</strong><p>Por venta cobrada</p></article>
+  </div>
+  {% if hay_grafico %}
+  <section class="surface gestion-box"><h2>Cobros netos {% if periodo == 'anual' %}por mes{% else %}por día{% endif %}</h2>
+    <div class="fin-grafico {% if hay_negativos %}fin-grafico-mixto{% endif %}" aria-hidden="true">
+    {% for fila in filas %}<div class="fin-barra {% if fila.neto < 0 %}fin-barra-negativa{% endif %}" title="{{ fila.dia|date:'d/m/Y' }} · {{ fila.neto|usd }}"><div class="fin-barra-pista"><span style="--monto: {{ fila.altura }}%"></span></div><span class="fin-barra-eje">{% if fila.etiqueta_visible %}{{ fila.etiqueta }}{% endif %}</span></div>{% endfor %}
+    </div>
+  </section>
+  {% endif %}
+  <div class="fin-distribucion">
+    <section class="surface gestion-box"><h2>Por medio de pago</h2><div class="table-wrap"><table><thead><tr><th>Medio</th><th>Cobrado</th><th>Devuelto</th><th>Neto</th></tr></thead><tbody>
+      {% for pago in pagos %}<tr><th scope="row">{{ pago.nombre }}</th><td>{{ pago.cobrado|usd }}</td><td>{{ pago.devuelto|usd }}</td><td>{{ pago.neto|usd }}</td></tr>{% empty %}<tr><td class="table-empty" colspan="4">No hubo cobros ni devoluciones en este período.</td></tr>{% endfor %}
+    </tbody></table></div></section>
+    <section class="surface gestion-box"><h2>Detalle de los cobros</h2><dl class="fin-apuntes"><div><dt>IVA demo</dt><dd>{{ totales.iva|usd }}</dd></div><div><dt>Descuentos aplicados</dt><dd>{{ totales.descuento|usd }}</dd></div><div><dt>Propinas registradas</dt><dd>{{ totales.propina|usd }}</dd></div></dl></section>
+  </div>
+  <section class="surface gestion-box"><h2>Ventas por {% if periodo == 'anual' %}mes{% else %}día{% endif %}</h2><div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Ventas</th><th>Cobrado</th><th>Devuelto</th><th>Neto</th></tr></thead><tbody>
+    {% for fila in filas %}<tr><th scope="row">{% if periodo == 'anual' %}{{ fila.dia|date:'F Y' }}{% else %}{{ fila.dia|date:'d/m/Y' }}{% endif %}</th><td>{{ fila.ventas }}</td><td>{{ fila.cobrado|usd }}</td><td>{{ fila.devuelto|usd }}</td><td>{{ fila.neto|usd }}</td></tr>{% endfor %}
+  </tbody><tfoot><tr><th scope="row">Total</th><td>{{ totales.ventas }}</td><td>{{ totales.cobrado|usd }}</td><td>{{ totales.devuelto|usd }}</td><td>{{ neto|usd }}</td></tr></tfoot></table></div></section>
+  <p class="muted">Los cobros se agrupan por fecha de venta y las devoluciones por fecha de la nota de crédito. Hora de Ecuador continental.</p>
+  {% endif %}
+  {% endif %}
+</main>
+<script defer src="{% static 'caja/tablet.js' %}"></script>
+</body>
+</html>

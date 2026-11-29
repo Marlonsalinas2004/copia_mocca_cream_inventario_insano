@@ -1,0 +1,215 @@
+{% load static %}<!doctype html>
+<html lang="es-EC">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual">
+  <meta name="theme-color" content="#faf8f6">
+  <title>{{ config.negocio }} | Punto de venta</title>
+  <link rel="icon" type="image/svg+xml" href="{% static 'caja/favicon.svg' %}">
+  <link rel="stylesheet" href="{% static 'caja/caja.css' %}">
+  <link rel="stylesheet" href="{% static 'caja/tablet.css' %}">
+</head>
+<body>
+{% include 'iconos.html' %}
+<div class="app" id="app" data-catalogo="{% url 'productos' %}" data-inventario="{% url 'inventario' %}" data-ventas="{% url 'historial' %}" data-ajustes="{% url 'ajustes' %}" data-borrador="{% url 'guardar_borrador' %}" data-photos="{% static 'caja/fotos/' %}" data-caja-estado="{{ estado_caja }}" data-contexto="{{ contexto.empresa.pk }}-{{ contexto.punto.pk }}">
+  <a class="skip-link" href="#contenido">Ir al contenido</a>
+  <aside class="sidebar">
+    <a class="brand" href="#venta">
+      <span class="brand-mark"><svg aria-hidden="true"><use href="#i-helado"/></svg></span>
+      <span><strong id="marca">{{ config.negocio }}</strong><small id="terminal">{{ config.terminal }}</small></span>
+    </a>
+    <nav class="nav" aria-label="Módulos de la caja">
+      <a href="#venta" data-module="venta" aria-current="page"><svg aria-hidden="true"><use href="#i-grid"/></svg><span>Punto de venta</span></a>
+      <a href="#productos" data-module="productos"><svg aria-hidden="true"><use href="#i-helado"/></svg><span>Productos</span></a>
+      <a href="#inventario" data-module="inventario"><svg aria-hidden="true"><use href="#i-inventario"/></svg><span>Inventario</span></a>
+      <a href="#historial" data-module="historial"><svg aria-hidden="true"><use href="#i-recibo"/></svg><span>Historial</span></a>
+      <a href="{% url 'finanzas' %}"><svg aria-hidden="true"><use href="#i-finanzas"/></svg><span>Finanzas</span></a>
+      <a href="#ajustes" data-module="ajustes"><svg aria-hidden="true"><use href="#i-ajustes"/></svg><span>Ajustes</span></a>
+    </nav>
+    <div class="sidebar-foot"><span class="avatar" aria-hidden="true">{{ contexto.operador.nombre|first }}</span><div><strong>{{ contexto.operador.nombre }}</strong><small>{{ contexto.operador.get_rol_display }} · {{ contexto.local.nombre }}</small></div></div>
+  </aside>
+
+  <main class="workspace" id="contenido" tabindex="-1">
+    <header class="topbar">
+      <h1 id="titulo-modulo">Punto de venta</h1>
+      <div class="top-meta"><a class="secondary" href="{% url 'gestion' %}">Gestión</a><span class="fecha" id="fecha-actual"></span><span class="demo-badge"><i></i> Modo demo</span></div>
+    </header>
+    <noscript><p class="notice error">Activa JavaScript para usar la caja de demostración.</p></noscript>
+
+    <section class="pos" id="module-venta" aria-label="Punto de venta">
+      <div class="catalogo">
+        <div class="hero">
+          <div class="hero-copy"><span><svg aria-hidden="true"><use href="#i-helado"/></svg> Nueva venta</span><h2>Arma el pedido</h2><p>Helados con toppings, batidos y bebidas calientes.</p></div>
+          <div class="hero-photo" aria-hidden="true"></div>
+        </div>
+        <div class="catalogo-head">
+          <div><h2>Catálogo</h2><p id="catalogo-cuenta"></p></div>
+          <label class="search"><svg aria-hidden="true"><use href="#i-buscar"/></svg><span class="sr-only">Buscar producto</span><input id="busqueda" type="search" placeholder="Buscar producto…" autocomplete="off"></label>
+        </div>
+        <div class="categorias" id="categorias" role="group" aria-label="Filtrar por categoría"></div>
+        <div class="product-grid" id="productos"></div>
+        <button class="primary mobile-order" id="ver-orden" type="button" aria-haspopup="dialog" aria-controls="orden-dialogo" hidden><svg aria-hidden="true"><use href="#i-bolsa"/></svg><span id="orden-acceso-texto">Ver orden</span><span id="orden-acceso-cantidad" class="mobile-order-cuenta" hidden></span><strong>$0,00</strong></button>
+      </div>
+
+      <template id="orden-origen"></template>
+      <aside class="pedido surface" id="orden" aria-labelledby="titulo-pedido" tabindex="-1">
+        <div class="pedido-head">
+          <span class="pedido-icon"><svg aria-hidden="true"><use href="#i-bolsa"/></svg></span>
+          <div><h2 id="titulo-pedido">Orden actual</h2><p id="pedido-cuenta">0 artículos</p></div>
+          <button id="limpiar" class="text-button" type="button" disabled>Limpiar</button>
+          <button class="icon-button cerrar-orden" id="cerrar-orden" type="button" aria-label="Cerrar la orden"><svg aria-hidden="true"><use href="#i-cerrar"/></svg></button>
+        </div>
+        <div class="pedido-scroll">
+        <div id="lineas" class="lineas"></div>
+        <form id="cobro" method="post" action="{% url 'cobrar' %}">
+          {% csrf_token %}
+          <div class="total"><span>Total a cobrar</span><output id="total" aria-live="polite">$0,00</output></div>
+          <p class="notice error" id="caja-cerrada" {% if caja_abierta %}hidden{% endif %}><span>{% if estado_caja == 'pendiente' %}Cierra el turno anterior antes de cobrar hoy.{% else %}La caja está cerrada.{% endif %}</span> <a href="{% url 'finanzas' %}">Ir a Finanzas</a></p>
+          <fieldset class="cobro-campos" id="comprador-fields"><legend>Comprador</legend>
+            <label><span class="sr-only">Tipo de comprador</span><select id="comprador-modo"><option value="final">Consumidor final</option><option value="datos">Con datos del cliente</option></select></label>
+            <div class="cobro-campos comprador-datos" id="comprador-datos" hidden>
+              <label>Nombre o razón social<input id="comprador-nombre" maxlength="200" autocomplete="off" disabled></label>
+              <label>Identificación<select id="comprador-tipo" disabled>{% for tipo in tipos_id %}<option value="{{ tipo.codigo_sri }}" {% if tipo.codigo_sri == '05' %}selected{% endif %}>{{ tipo.nombre }}</option>{% endfor %}</select></label>
+              <label>Número de identificación<input id="comprador-identificacion" maxlength="20" autocomplete="off" disabled></label>
+              <label>Correo (opcional)<input id="comprador-correo" type="email" maxlength="254" autocomplete="off" disabled></label>
+              <details><summary>Dirección y teléfono</summary><div class="cobro-campos comprador-datos"><label>Dirección<input id="comprador-direccion" maxlength="300" autocomplete="off" disabled></label><label>Teléfono<input id="comprador-telefono" maxlength="25" autocomplete="off" disabled></label></div></details>
+            </div>
+          </fieldset>
+          <fieldset class="pago-field">
+            <legend>Medio de pago</legend>
+            <div class="payment-options" id="medio-simple">
+              {% for codigo, etiqueta in metodos %}
+              <label><input type="radio" name="pago" value="{{ codigo }}" {% if config.pago_predeterminado == codigo %}checked{% endif %}><span><svg aria-hidden="true"><use href="{% if codigo == 'efectivo' or codigo == 'transferencia' %}#i-{{ codigo }}{% else %}#i-tarjeta{% endif %}"/></svg>{{ etiqueta }}</span></label>
+              {% endfor %}
+            </div>
+          </fieldset>
+          <details class="ajustes-cobro" id="pago-opciones"><summary>Pago combinado, referencia y ajustes</summary>
+            <div class="cobro-campos comprador-datos">
+              <label class="checkbox"><input type="checkbox" id="pago-combinado"> Dividir el pago</label>
+              <div class="cobro-campos comprador-datos" id="pagos-mixtos" hidden>
+                {% for codigo, etiqueta in metodos %}<div class="ajuste-fila"><label>{{ etiqueta }} (USD)<input type="text" class="pago-importe" data-forma="{{ codigo }}" inputmode="decimal" placeholder="0,00" maxlength="10"></label>{% if codigo != 'efectivo' %}<label>Referencia<input type="text" id="ref-{{ codigo }}" maxlength="50" autocomplete="off"></label>{% endif %}</div>{% endfor %}
+                <p id="pagos-faltante" class="cash-message" role="status"></p>
+              </div>
+              <label id="referencia-simple">Referencia de pago (opcional)<input type="text" id="pago-referencia" maxlength="50" autocomplete="off"></label>
+              <div class="ajuste-fila"><label>Descuento (USD)<input id="venta-descuento" inputmode="decimal" placeholder="0,00" maxlength="10"></label><label>Propina (USD)<input id="venta-propina" inputmode="decimal" placeholder="0,00" maxlength="10"></label></div>
+            </div>
+          </details>
+          <div class="efectivo" id="efectivo" hidden>
+            <label class="field-label" for="recibido">Efectivo recibido</label>
+            <div class="cash-row"><label class="money-input"><span aria-hidden="true">$</span><input id="recibido" type="text" inputmode="decimal" placeholder="0,00" maxlength="10" autocomplete="off" aria-label="Efectivo recibido" aria-describedby="cambio"></label><button type="button" class="secondary" id="exacto">Monto exacto</button></div>
+            <p id="cambio" class="cash-message" aria-live="polite"></p>
+          </div>
+        </form>
+        <p class="notice error" id="stock-pedido-aviso" role="status" hidden>La orden supera el inventario. Retira porciones o repón los ingredientes.</p>
+        <div class="notice" id="estado" role="status" hidden></div>
+        <a class="receipt-link" id="ride" target="_blank" rel="noopener" hidden><svg aria-hidden="true"><use href="#i-recibo"/></svg> Ver comprobante</a>
+        </div>
+        <div class="pedido-acciones">
+          <button class="primary cobrar" id="boton-cobrar" type="submit" form="cobro" disabled><svg aria-hidden="true"><use href="#i-cobrar"/></svg><span>Cobrar en demo</span></button>
+          <div class="pedido-acciones-secundarias"><button class="text-button guardar-borrador" id="guardar-borrador" type="button" hidden>Guardar borrador</button><p class="pedido-foot"><svg aria-hidden="true"><use href="#i-info"/></svg> Transacción simulada</p></div>
+        </div>
+      </aside>
+    </section>
+
+    <section id="module-productos" hidden>
+      <div class="section-head"><div><h2>Catálogo de productos</h2><p>Administra precios, disponibilidad y recetas.</p></div><button class="primary" id="nuevo-producto" type="button"><svg aria-hidden="true"><use href="#i-plus"/></svg> Nuevo producto</button></div>
+      <div class="surface">
+        <div class="table-tools"><label class="search"><svg aria-hidden="true"><use href="#i-buscar"/></svg><span class="sr-only">Buscar en el catálogo</span><input id="buscar-admin" type="search" placeholder="Buscar producto…" autocomplete="off"></label><span class="muted" id="admin-cuenta"></span></div>
+        <div class="table-wrap"><table><thead><tr><th scope="col">Producto</th><th scope="col">Categoría</th><th scope="col">Precio</th><th scope="col">Estado</th><th scope="col">Porciones</th><th scope="col"><span class="sr-only">Acciones</span></th></tr></thead><tbody id="tabla-productos"></tbody></table></div>
+      </div>
+    </section>
+
+    <section id="module-inventario" hidden>
+      <div class="section-head"><div><h2>Existencias de ingredientes</h2><p>Consulta el stock y registra reposiciones o ajustes por conteo.</p></div><button class="primary" id="nuevo-insumo" type="button"><svg aria-hidden="true"><use href="#i-plus"/></svg> Nuevo insumo</button></div>
+      <div class="surface">
+        <div class="table-tools inventory-tools"><label class="search"><svg aria-hidden="true"><use href="#i-buscar"/></svg><span class="sr-only">Buscar insumo</span><input id="buscar-insumo" type="search" placeholder="Buscar insumo…" autocomplete="off"></label><label class="checkbox"><input id="filtrar-bajo" type="checkbox"> Solo stock bajo</label><span class="muted" id="stock-cuenta" role="status"></span></div>
+        <div class="table-wrap"><table><thead><tr><th scope="col">Insumo</th><th scope="col">Existencia</th><th scope="col">Mínimo</th><th scope="col">Estado</th><th scope="col"><span class="sr-only">Acciones</span></th></tr></thead><tbody id="tabla-insumos"></tbody></table></div>
+      </div>
+      <div class="surface">
+        <div class="table-tools"><h3>Movimientos recientes</h3></div>
+        <div class="table-wrap"><table><thead><tr><th scope="col">Fecha</th><th scope="col">Insumo</th><th scope="col">Movimiento</th><th scope="col">Cantidad</th><th scope="col">Saldo</th></tr></thead><tbody id="tabla-movimientos"></tbody></table></div>
+      </div>
+    </section>
+
+    <section id="module-historial" hidden>
+      <div class="section-head"><div><h2>Historial de ventas</h2><p>Consulta las operaciones y abre cualquier comprobante de demostración.</p></div></div>
+      <div class="stats"><article class="surface stat"><span>Ventas de hoy</span><strong id="ventas-hoy">—</strong></article><article class="surface stat"><span>Total cobrado hoy</span><strong id="total-hoy">—</strong></article></div>
+      <div class="surface">
+        <form id="filtros" class="table-tools filters">
+          <label><span class="field-label">Comprobante</span><input name="folio" type="search" placeholder="Ej. 000001" autocomplete="off" maxlength="19"></label>
+          <label><span class="field-label">Fecha</span><input name="fecha" type="date"></label>
+          <label><span class="field-label">Medio de pago</span><select name="pago"><option value="">Todos</option>{% for codigo, etiqueta in metodos %}<option value="{{ codigo }}">{{ etiqueta }}</option>{% endfor %}</select></label>
+          <button class="primary" type="submit">Filtrar</button><button class="secondary" type="reset">Limpiar</button>
+        </form>
+        <div class="table-wrap"><table><thead><tr><th scope="col">Comprobante</th><th scope="col">Fecha</th><th scope="col">Pago</th><th scope="col">Artículos</th><th scope="col">Total</th><th scope="col">Estado</th><th scope="col"><span class="sr-only">Acciones</span></th></tr></thead><tbody id="tabla-ventas"></tbody></table></div>
+        <div class="table-tools pagination"><span id="paginacion" role="status"></span><div><button id="anterior" class="secondary" type="button" disabled>Anterior</button><button id="siguiente" class="secondary" type="button" disabled>Siguiente</button></div></div>
+      </div>
+    </section>
+
+    <section id="module-ajustes" hidden>
+      <div class="section-head"><div><h2>Configuración de la caja</h2><p>Personaliza esta sesión de demostración y sus comprobantes.</p></div></div>
+      <form id="ajustes" class="surface config-form">
+        <h3>Datos del negocio</h3>
+        <div class="form-grid"><label>Nombre del negocio<input name="negocio" maxlength="80" value="{{ config.negocio }}" required></label><label>Nombre de la caja<input name="terminal" maxlength="40" value="{{ config.terminal }}" required></label></div>
+        <h3>Preferencias de cobro</h3>
+        <label>Medio de pago predeterminado<select name="pago_predeterminado">{% for codigo, etiqueta in metodos %}<option value="{{ codigo }}" {% if config.pago_predeterminado == codigo %}selected{% endif %}>{{ etiqueta }}</option>{% endfor %}</select></label>
+        <label class="checkbox"><input name="impresion_automatica" type="checkbox" {% if config.impresion_automatica %}checked{% endif %}><span>Registrar impresión simulada al cobrar</span></label>
+        <div class="form-actions"><button class="primary" type="submit">Guardar ajustes</button><p id="ajustes-estado" class="notice" role="status" hidden></p></div>
+      </form>
+    </section>
+  </main>
+</div>
+
+<dialog class="orden-dialogo" id="orden-dialogo" aria-labelledby="titulo-pedido"></dialog>
+<dialog id="producto-modal" aria-labelledby="producto-titulo">
+  <form id="producto-form">
+    <div class="dialog-head"><h2 id="producto-titulo">Nuevo producto</h2><button class="icon-button" type="button" id="cerrar-producto" aria-label="Cerrar"><svg aria-hidden="true"><use href="#i-cerrar"/></svg></button></div>
+    <label>Nombre<input name="nombre" maxlength="80" required autofocus></label>
+    <label>Categoría<input name="categoria" maxlength="40" list="opciones-categoria" required><datalist id="opciones-categoria"></datalist></label>
+    <div class="form-grid"><label>Precio (USD)<input name="precio" type="text" inputmode="decimal" placeholder="0,00" maxlength="8" required></label><label>Código<input name="codigo" maxlength="25" placeholder="Automático"></label></div>
+    <label>Tarifa IVA demo<select name="tarifa"><option value="">0 % (predeterminada)</option>{% for tarifa in tarifas %}<option value="{{ tarifa.pk }}">{{ tarifa }}</option>{% endfor %}</select></label>
+    <label>Tipo de producto<select name="tipo">{% for valor, etiqueta in tipos_productos %}<option value="{{ valor }}">{{ etiqueta }}</option>{% endfor %}</select></label>
+    <label>Control de inventario<select name="control"><option value="receta">Por receta</option><option value="unidad">Por unidad</option></select></label>
+    <label class="checkbox"><input name="activo" type="checkbox" checked> Disponible en caja</label>
+    <fieldset class="recipe-editor"><legend>Receta por porción</legend><p class="muted">El inventario descuenta estas cantidades al vender.</p><div id="receta-lista"></div><button class="secondary" id="agregar-ingrediente" type="button"><svg aria-hidden="true"><use href="#i-plus"/></svg> Agregar ingrediente</button></fieldset>
+    <p id="producto-estado" class="notice" role="status" hidden></p>
+    <div class="form-actions"><button class="secondary" type="button" id="cancelar-producto">Cancelar</button><button class="primary" type="submit">Guardar producto</button></div>
+  </form>
+</dialog>
+<dialog id="toppings-modal" aria-labelledby="toppings-titulo">
+  <form id="toppings-form">
+    <div class="dialog-head"><h2 id="toppings-titulo"></h2><button class="icon-button" id="cerrar-toppings" type="button" aria-label="Cerrar"><svg aria-hidden="true"><use href="#i-cerrar"/></svg></button></div>
+    <label id="variante-campo">Variante<select id="variante-seleccion"></select></label>
+    <p class="muted" id="toppings-incluidos" hidden></p>
+    <div id="toppings-lista"></div>
+    <p id="toppings-estado" class="notice" role="status" hidden></p>
+    <div class="form-actions"><button class="secondary" id="cancelar-toppings" type="button">Cancelar</button><button class="primary" type="submit">Agregar a la orden <strong id="toppings-total"></strong></button></div>
+  </form>
+</dialog>
+<dialog id="insumo-modal" aria-labelledby="insumo-titulo">
+  <form id="insumo-form">
+    <div class="dialog-head"><h2 id="insumo-titulo">Nuevo insumo</h2><button class="icon-button" id="cerrar-insumo" type="button" aria-label="Cerrar"><svg aria-hidden="true"><use href="#i-cerrar"/></svg></button></div>
+    <div class="modal-fields" id="insumo-nuevo">
+      <label>Nombre<input name="nombre" maxlength="80" required></label>
+      <label>Unidad<select name="unidad">{% for codigo, etiqueta in unidades_insumo %}<option value="{{ codigo }}">{{ etiqueta }}</option>{% endfor %}</select></label>
+      <label>Existencia inicial<input name="existencia" type="number" min="0" max="100000000" step="0.001" value="0" required></label>
+    </div>
+    <div class="modal-fields" id="insumo-movimiento" hidden>
+      <p class="muted" id="insumo-saldo"></p>
+      <label>Operación<select name="operacion"><option value="entrada">Reposición</option><option value="ajuste">Ajuste por conteo</option><option value="merma">Registrar merma</option><option value="umbral">Solo mínimo</option></select></label>
+      <label id="insumo-cantidad-label"><span id="insumo-cantidad-texto">Cantidad a agregar</span><input name="cantidad" type="number" min="0.001" max="100000000" step="0.001"></label>
+    </div>
+    <label><span id="insumo-minimo-texto">Stock mínimo</span><input name="minimo" type="number" min="0" max="100000000" step="0.001" value="0" required></label>
+    <p id="insumo-estado" class="notice" role="status" hidden></p>
+    <div class="form-actions"><button class="secondary" id="cancelar-insumo" type="button">Cancelar</button><button class="primary" type="submit">Guardar</button></div>
+  </form>
+</dialog>
+<div class="toast" id="toast" role="status" hidden></div>
+{{ productos|json_script:'catalogo-json' }}
+{{ insumos|json_script:'insumos-json' }}
+{{ config_json|json_script:'config-json' }}
+{{ borrador|json_script:'borrador-json' }}
+<script defer src="{% static 'caja/caja.js' %}"></script>
+<script defer src="{% static 'caja/tablet.js' %}"></script>
+</body>
+</html>

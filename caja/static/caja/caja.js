@@ -1,0 +1,1036 @@
+'use strict';
+
+const id = nombre => document.getElementById(nombre);
+const app = id('app');
+const cobro = id('cobro');
+const botonCobrar = id('boton-cobrar');
+const accesoOrden = id('ver-orden');
+const panelOrden = id('orden-dialogo');
+const orden = id('orden');
+const formatoCompacto = matchMedia('(max-width: 649px), (max-width: 920px) and (orientation: portrait)');
+const medios = [...cobro.querySelectorAll('[name=pago]')];
+const config = JSON.parse(id('config-json').textContent);
+const numero = new Intl.NumberFormat('es-EC', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fechaCorta = new Intl.DateTimeFormat('es-EC', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'America/Guayaquil' });
+const normalizar = texto => texto.toLocaleLowerCase('es').normalize('NFD').replace(/\p{Diacritic}/gu, '');
+const usd = centavos => '$' + numero.format(centavos / 100);
+const decimal = centavos => (centavos / 100).toFixed(2).replace('.', ',');
+const plural = (cantidad, singular, plural) => `${cantidad} ${cantidad === 1 ? singular : plural}`;
+const medioActual = () => medios.find(medio => medio.checked).value;
+const claveSesion = app.dataset.contexto === '1-1' ? 'heladeria-pedido-v1' : `heladeria-pedido-${app.dataset.contexto}`;
+const camposComprador = ['nombre', 'tipo', 'identificacion', 'correo', 'direccion', 'telefono'];
+const fotos = {
+  vainilla: 'vainilla', chocolate: 'chocolate', fresa: 'fresa', maracuya: 'maracuya',
+  'copa mixta': 'copa-mixta', 'copa de chocolate': 'copa-chocolate',
+  'batido de vainilla': 'batido-vainilla', 'batido de chocolate': 'batido-chocolate', 'batido de fresa': 'batido-fresa',
+  'cafe americano': 'cafe-americano', capuchino: 'capuchino', 'chocolate caliente': 'chocolate-caliente',
+};
+
+let productos = new Map(JSON.parse(id('catalogo-json').textContent).map(producto => [producto.id, producto]));
+let insumos = new Map(JSON.parse(id('insumos-json').textContent).map(insumo => [insumo.id, insumo]));
+let categoriaActiva = null;
+let intento = null;
+let cobroEnCurso = false;
+let borradorActivo = null;
+let guardandoBorrador = false;
+let productoEditado = null;
+let pedido = new Map();
+let guardarToast;
+
+function elemento(etiqueta, texto = '', clase = '') {
+  const nodo = document.createElement(etiqueta);
+  nodo.textContent = texto;
+  if (clase) nodo.className = clase;
+  return nodo;
+}
+
+function icono(nombre) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  const use = document.createElementNS(ns, 'use');
+  svg.setAttribute('aria-hidden', 'true');
+  use.setAttribute('href', `#i-${nombre}`);
+  svg.append(use);
+  return svg;
+}
+
+function boton(texto, clase, accion) {
+  const nodo = elemento('button', texto, clase);
+  nodo.type = 'button';
+  nodo.addEventListener('click', accion);
+  return nodo;
+}
+
+function centavos(valor) {
+  const texto = valor.trim().replace(',', '.');
+  if (!/^\d{1,7}(\.\d{1,2})?$/.test(texto)) return null;
+  const [entero, parte = ''] = texto.split('.');
+  return Number(entero) * 100 + Number(parte.padEnd(2, '0'));
+}
+
+function aviso(nodo, texto, tipo = 'success') {
+  nodo.hidden = !texto;
+  nodo.classList.toggle('error', tipo === 'error');
+  nodo.textContent = texto;
+}
+
+function toast(mensaje) {
+  const nodo = id('toast');
+  clearTimeout(guardarToast);
+  aviso(nodo, mensaje);
+  guardarToast = setTimeout(() => { nodo.hidden = true; }, 4200);
+}
+
+async function solicitar(url, datos) {
+  const opciones = datos === undefined ? {} : {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': cobro.elements.csrfmiddlewaretoken.value },
+    body: JSON.stringify(datos),
+  };
+  const respuesta = await fetch(url, opciones);
+  const resultado = await respuesta.json();
+  if (!respuesta.ok) {
+    const fallo = new Error(resultado.error || 'No se pudo completar la operación.');
+    fallo.status = respuesta.status;
+    throw fallo;
+  }
+  return resultado;
+}
+
+function restaurarPedido() {
+  try {
+    const sesion = JSON.parse(sessionStorage.getItem(claveSesion));
+    if (!sesion) return;
+    intento = sesion.intento;
+    borradorActivo = sesion.borrador || null;
+    for (const [clave, valor] of sesion.pedido) {
+      const datos = typeof valor === 'number' ? { producto: Number(clave), cantidad: valor } : valor;
+      const producto = productos.get(datos.producto);
+      const legadas = (datos.toppings || []).map(extra => producto?.grupos.flatMap(g => g.opciones).find(op => op.extra === extra)?.id).filter(Boolean);
+      const linea = { producto: datos.producto, variante: datos.variante ?? null, cantidad: datos.cantidad, opciones: datos.opciones || legadas };
+      if (intento || lineaDisponible(linea)) pedido.set(claveLinea(linea), linea);
+    }
+    const medio = medios.find(medio => medio.value === sesion.pago);
+    if (medio) medio.checked = true;
+    id('recibido').value = sesion.recibido;
+    if (intento?.comprador?.modo === 'datos') {
+      id('comprador-modo').value = 'datos';
+      for (const campo of camposComprador) id(`comprador-${campo}`).value = intento.comprador[campo] || '';
+    }
+  } catch {
+    // La caja sigue disponible cuando el navegador bloquea el almacenamiento.
+  }
+}
+
+function guardarPedido() {
+  try {
+    sessionStorage.setItem(claveSesion, JSON.stringify({ pedido: [...pedido], intento, borrador: borradorActivo, pago: medioActual(), recibido: id('recibido').value }));
+  } catch {
+    // La sesión puede seguir operando en memoria.
+  }
+}
+
+function ilustracion(producto, clase) {
+  const nodo = elemento('span', '', clase);
+  const foto = fotos[normalizar(producto.nombre)];
+  const dibujo = producto.tipo === 'topping' ? 'toppings' : { Batidos: 'batido', 'Bebidas calientes': 'taza' }[producto.categoria] || 'helado';
+  if (typeof foto === 'string') {
+    const imagen = elemento('img');
+    imagen.alt = '';
+    imagen.width = 450;
+    imagen.height = 357;
+    imagen.loading = 'lazy';
+    imagen.decoding = 'async';
+    imagen.addEventListener('error', () => imagen.replaceWith(icono(dibujo)), { once: true });
+    imagen.src = `${app.dataset.photos}${foto}.webp`;
+    nodo.append(imagen);
+  } else {
+    nodo.append(icono(dibujo));
+  }
+  return nodo;
+}
+
+function coincide(producto, filtro) {
+  return normalizar(`${producto.nombre} ${producto.categoria}`).includes(filtro);
+}
+
+function claveLinea(linea) {
+  return `${linea.producto}:${linea.variante ?? ''}:${linea.opciones.join(',')}`;
+}
+
+function varianteLinea(linea) {
+  return productos.get(linea.producto)?.variantes.find(v => linea.variante === null ? v.principal : v.id === linea.variante);
+}
+
+function lineaBase(producto, variante = null, opciones = []) {
+  return { producto, variante, opciones: [...opciones].sort((a, b) => a - b) };
+}
+
+function retomarBorrador() {
+  const guardado = JSON.parse(id('borrador-json').textContent);
+  if (!guardado || intento) return;
+  limpiarPedido();
+  borradorActivo = { id: guardado.id, token: guardado.token };
+  for (const fila of guardado.pedido) {
+    const producto = productos.get(fila.producto);
+    const legadas = (fila.toppings || []).map(extra => producto?.grupos.flatMap(g => g.opciones).find(op => op.extra === extra)?.id).filter(Boolean);
+    const linea = { ...lineaBase(fila.producto, fila.variante, [...new Set([...fila.opciones, ...legadas])]), cantidad: fila.cantidad };
+    if (lineaDisponible(linea)) pedido.set(claveLinea(linea), linea);
+  }
+  const url = new URL(location.href);
+  url.searchParams.delete('borrador');
+  history.replaceState(null, '', url);
+  aviso(id('estado'), `Borrador #${guardado.id} cargado. Revisa la orden antes de cobrar.`);
+  guardarPedido();
+}
+
+function lineaDisponible(linea) {
+  const producto = productos.get(linea.producto);
+  const variante = varianteLinea(linea);
+  if (!producto?.activo || !producto.categoria_activa || producto.tipo === 'topping' || !variante || linea.opciones.length > 20) return false;
+  let sabores = 0;
+  let total = 0;
+  for (const grupo of producto.grupos) {
+    const elegidas = grupo.opciones.filter(opcion => linea.opciones.includes(opcion.id));
+    if (elegidas.length < grupo.min || elegidas.length > grupo.max) return false;
+    total += elegidas.length;
+    if (grupo.tipo === 'reparto') sabores += elegidas.length;
+  }
+  return total === linea.opciones.length && (!variante.max_sabores || sabores <= variante.max_sabores);
+}
+
+function precioLinea(linea) {
+  const variante = varianteLinea(linea);
+  return (variante?.precio ?? productos.get(linea.producto)?.precio ?? 0) + extrasLinea(linea).reduce((suma, extra) => suma + extra.precio, 0);
+}
+
+function extrasLinea(linea) {
+  const variante = varianteLinea(linea);
+  let incluidos = variante?.incluidos || 0;
+  const extras = [];
+  for (const grupo of productos.get(linea.producto)?.grupos || []) {
+    const opciones = grupo.opciones.filter(opcion => linea.opciones.includes(opcion.id)).sort((a, b) => a.id - b.id);
+    const reparto = grupo.tipo === 'reparto';
+    const mils = Math.round((variante?.porcion || 0) * 1000);
+    for (const [indice, opcion] of opciones.entries()) {
+      let precio = opcion.precio;
+      if (!reparto && incluidos) { precio = 0; incluidos--; }
+      const cantidad = reparto ? (Math.floor(mils / opciones.length) + (indice < mils % opciones.length ? 1 : 0)) / 1000 : opcion.cantidad;
+      const recetaExtra = reparto ? [] : productos.get(opcion.extra)?.receta || [];
+      const receta = recetaExtra.length ? recetaExtra : opcion.insumo && cantidad ? [{ insumo: opcion.insumo, cantidad }] : [];
+      extras.push({ ...opcion, precio, receta });
+    }
+  }
+  return extras;
+}
+
+function descontarReceta(saldos, linea, cantidad) {
+  const variante = varianteLinea(linea);
+  const base = variante?.receta.length ? variante.receta : productos.get(linea.producto)?.receta || [];
+  const recetas = base.concat(extrasLinea(linea).flatMap(extra => extra.receta));
+  for (const ingrediente of recetas) {
+    const disponible = saldos.get(ingrediente.insumo) ?? Math.round((insumos.get(ingrediente.insumo)?.existencia || 0) * 1000);
+    saldos.set(ingrediente.insumo, disponible - Math.round(ingrediente.cantidad * 1000) * cantidad);
+  }
+}
+
+function restantesPedido() {
+  const saldos = new Map();
+  for (const linea of pedido.values()) descontarReceta(saldos, linea, linea.cantidad);
+  return saldos;
+}
+
+function hayStock(linea, saldos = restantesPedido()) {
+  const prueba = new Map(saldos);
+  descontarReceta(prueba, linea, 1);
+  return [...prueba.values()].every(saldo => saldo >= 0);
+}
+
+function actualizarBotonesCatalogo() {
+  const saldos = restantesPedido();
+  for (const tarjeta of id('productos').querySelectorAll('[data-producto]')) {
+    const producto = productos.get(Number(tarjeta.dataset.producto));
+    const base = lineaBase(producto.id);
+    let cantidad = 0;
+    for (const linea of pedido.values()) if (linea.producto === producto.id) cantidad += linea.cantidad;
+    const requiereSeleccion = !varianteLinea(base) || producto.grupos.some(grupo => grupo.min > 0);
+    const disponible = producto.variantes.some(variante => hayStock(lineaBase(producto.id, variante.id), saldos));
+    tarjeta.querySelector('.product-select').disabled = Boolean(intento) || (requiereSeleccion ? !disponible : !hayStock(base, saldos) || pedido.get(claveLinea(base))?.cantidad >= 99);
+    const personalizar = tarjeta.querySelector('.personalizar');
+    if (personalizar) personalizar.disabled = Boolean(intento) || !disponible;
+    tarjeta.querySelector('.in-order').hidden = !cantidad;
+    tarjeta.querySelector('.in-order').textContent = cantidad;
+  }
+}
+
+function cambiarCantidad(clave, cambio, linea = pedido.get(clave)) {
+  if (intento) return;
+  const cantidad = (pedido.get(clave)?.cantidad || 0) + cambio;
+  if (cantidad && !pedido.has(clave) && pedido.size >= 30) {
+    aviso(id('estado'), 'La orden admite hasta 30 líneas.', 'error');
+    return false;
+  }
+  if (cantidad > 99) return false;
+  if (cambio > 0 && (!lineaDisponible(linea) || !hayStock(linea))) {
+    aviso(id('estado'), 'El inventario no alcanza para agregar esta porción.', 'error');
+    return false;
+  }
+  if (cantidad > 0) pedido.set(clave, { ...linea, cantidad });
+  else pedido.delete(clave);
+  aviso(id('estado'), '');
+  id('ride').hidden = true;
+  actualizarBotonesCatalogo();
+  renderizarPedido();
+  guardarPedido();
+  return true;
+}
+
+function agregarProducto(linea) {
+  return cambiarCantidad(claveLinea(linea), 1, linea);
+}
+
+function renderizarCategorias() {
+  const categorias = [...new Set([...productos.values()].filter(p => p.activo && p.categoria_activa && p.tipo !== 'topping').map(p => p.categoria))];
+  if (!categorias.includes(categoriaActiva)) categoriaActiva = null;
+  id('categorias').replaceChildren(...[null, ...categorias].map(categoria => {
+    const nodo = boton(categoria || 'Todos', 'chip', () => {
+      categoriaActiva = categoria;
+      for (const item of id('categorias').children) item.setAttribute('aria-pressed', item === nodo);
+      renderizarCatalogo();
+    });
+    nodo.setAttribute('aria-pressed', categoria === categoriaActiva);
+    return nodo;
+  }));
+}
+
+function renderizarCatalogo() {
+  const filtro = normalizar(id('busqueda').value.trim());
+  const activos = [...productos.values()].filter(p => p.activo && p.categoria_activa && p.tipo !== 'topping');
+  const visibles = activos.filter(p => (!categoriaActiva || p.categoria === categoriaActiva) && coincide(p, filtro));
+  id('catalogo-cuenta').textContent = plural(visibles.length, 'producto', 'productos');
+  const tarjetas = visibles.map(producto => {
+    const tarjeta = elemento('article', '', 'product-card');
+    const base = lineaBase(producto.id);
+    const requiereSeleccion = !varianteLinea(base) || producto.grupos.some(grupo => grupo.min > 0);
+    const seleccionar = boton('', 'product-select', () => requiereSeleccion ? abrirToppings(producto) : agregarProducto(base));
+    tarjeta.dataset.producto = producto.id;
+    seleccionar.setAttribute('aria-label', `Agregar ${producto.nombre}, ${usd(producto.precio)}`);
+    const foto = ilustracion(producto, 'product-photo');
+    foto.append(elemento('span', '', 'in-order'));
+    const datos = elemento('span', '', 'product-info');
+    const mas = elemento('span', '', 'product-add');
+    mas.setAttribute('aria-hidden', 'true');
+    mas.append(icono('plus'));
+    datos.append(elemento('small', producto.categoria), elemento('strong', producto.nombre), elemento('span', usd(producto.precio), 'product-price'), mas);
+    seleccionar.append(foto, datos);
+    tarjeta.append(seleccionar);
+    if (!producto.variantes.some(variante => hayStock(lineaBase(producto.id, variante.id), new Map()))) foto.append(elemento('span', 'Agotado', 'stock-tag'));
+    if (producto.grupos.length || producto.variantes.length > 1) {
+      const etiqueta = producto.grupos.length === 1 && producto.grupos[0].nombre === 'Toppings' && producto.variantes.length === 1 ? 'Agregar toppings' : 'Personalizar';
+      const personalizar = boton(etiqueta, 'personalizar', () => abrirToppings(producto));
+      personalizar.setAttribute('aria-label', `${etiqueta} · ${producto.nombre}`);
+      personalizar.prepend(icono('toppings'));
+      tarjeta.append(personalizar);
+    }
+    return tarjeta;
+  });
+  id('productos').replaceChildren(...(tarjetas.length ? tarjetas : [elemento('p', 'No hay productos que coincidan con la búsqueda.', 'empty-results')]));
+  actualizarBotonesCatalogo();
+}
+
+function subtotalPedido() {
+  let total = 0;
+  for (const linea of pedido.values()) total += precioLinea(linea) * linea.cantidad;
+  return total;
+}
+
+function importeCampo(campo) {
+  return campo.value.trim() ? centavos(campo.value) : 0;
+}
+
+function valoresCobro() {
+  const subtotal = subtotalPedido();
+  const descuento = importeCampo(id('venta-descuento'));
+  const propina = importeCampo(id('venta-propina'));
+  const importesValidos = descuento !== null && descuento <= subtotal && propina !== null;
+  const total = intento?.total ?? (importesValidos ? subtotal - descuento + propina : subtotal);
+  const mixto = id('pago-combinado').checked;
+  const pagos = mixto ? [...cobro.querySelectorAll('.pago-importe')].map(campo => ({
+    forma: campo.dataset.forma, valor: importeCampo(campo), referencia: id(`ref-${campo.dataset.forma}`)?.value || '',
+  })).filter(pago => pago.valor !== 0) : [{ forma: medioActual(), valor: total, referencia: id('pago-referencia').value }];
+  const diferencia = total - pagos.reduce((suma, pago) => suma + (pago.valor || 0), 0);
+  const mezclaValida = !mixto || (pagos.length >= 2 && pagos.every(pago => pago.valor !== null) && diferencia === 0);
+  const efectivo = pagos.find(pago => pago.forma === 'efectivo')?.valor;
+  const textoRecibido = id('recibido').value.trim();
+  const recibido = efectivo == null ? null : textoRecibido ? centavos(textoRecibido) : efectivo;
+  const efectivoValido = efectivo == null || (recibido !== null && recibido >= efectivo);
+  return { total, descuento, propina, importesValidos, mixto, pagos, diferencia, mezclaValida, efectivo, recibido, efectivoValido, textoRecibido };
+}
+
+function tipoComprador() {
+  return id('comprador-modo').value;
+}
+
+function datosComprador() {
+  if (tipoComprador() === 'final') return { modo: 'final' };
+  return { modo: 'datos', ...Object.fromEntries(camposComprador.map(campo => [campo, id(`comprador-${campo}`).value])) };
+}
+
+function renderizarPago() {
+  const cobrado = valoresCobro();
+  const bloqueado = Boolean(intento);
+  const { efectivo, recibido, efectivoValido, mezclaValida, importesValidos, diferencia, mixto, textoRecibido, total } = cobrado;
+  const campo = id('recibido');
+  const stockAgotado = !intento && [...restantesPedido().values()].some(saldo => saldo < 0);
+  const cajaCerrada = app.dataset.cajaEstado !== 'abierta';
+  const avisoCaja = id('caja-cerrada');
+  avisoCaja.hidden = !cajaCerrada;
+  avisoCaja.querySelector('span').textContent = app.dataset.cajaEstado === 'pendiente' ? 'Cierra el turno anterior antes de cobrar hoy.' : 'La caja está cerrada.';
+  id('medio-simple').hidden = mixto;
+  id('pagos-mixtos').hidden = !mixto;
+  id('referencia-simple').hidden = mixto || medioActual() === 'efectivo';
+  id('efectivo').hidden = efectivo == null || !pedido.size;
+  for (const medio of medios) medio.disabled = bloqueado || mixto;
+  for (const entrada of id('pago-opciones').querySelectorAll('input')) entrada.disabled = bloqueado;
+  const conDatos = tipoComprador() === 'datos';
+  id('comprador-modo').disabled = bloqueado;
+  id('comprador-datos').hidden = !conDatos;
+  for (const clave of camposComprador) {
+    const campoCliente = id(`comprador-${clave}`);
+    campoCliente.disabled = bloqueado || !conDatos;
+    campoCliente.required = conDatos && ['nombre', 'tipo', 'identificacion'].includes(clave);
+  }
+  const identificacion = id('comprador-identificacion');
+  const tipoId = id('comprador-tipo').value;
+  const digitos = tipoId === '04' ? 13 : tipoId === '05' ? 10 : 0;
+  identificacion.inputMode = digitos ? 'numeric' : 'text';
+  identificacion.setCustomValidity(conDatos && digitos && identificacion.value && !new RegExp(`^\\d{${digitos}}$`).test(identificacion.value.trim()) ? `Ingresa ${digitos} dígitos.` : '');
+  id('pagos-faltante').textContent = mezclaValida ? 'Los importes coinciden.' : diferencia > 0 ? `Falta distribuir ${usd(diferencia)}.` : diferencia < 0 ? `Los importes superan el total por ${usd(-diferencia)}.` : 'Ingresa al menos dos medios con importes válidos.';
+  campo.disabled = bloqueado;
+  id('exacto').disabled = bloqueado;
+  campo.setAttribute('aria-invalid', !efectivoValido);
+  const cambio = id('cambio');
+  cambio.textContent = !textoRecibido ? 'Si queda vacío, se registra el monto exacto.' : efectivoValido
+    ? `Cambio ${usd(recibido - efectivo)}` : recibido === null ? 'Ingresa un monto válido.' : `Faltan ${usd(efectivo - recibido)}`;
+  cambio.classList.toggle('invalid', !efectivoValido);
+  id('venta-descuento').setAttribute('aria-invalid', !importesValidos);
+  id('total').textContent = usd(total);
+  id('ver-orden').querySelector('strong').textContent = usd(total);
+  id('stock-pedido-aviso').hidden = !stockAgotado;
+  id('guardar-borrador').hidden = !pedido.size;
+  id('guardar-borrador').disabled = bloqueado || guardandoBorrador || stockAgotado;
+  botonCobrar.disabled = cobroEnCurso || guardandoBorrador || !pedido.size || stockAgotado || (!intento && (cajaCerrada || !efectivoValido || !mezclaValida || !importesValidos));
+  botonCobrar.querySelector('span').textContent = cobroEnCurso ? 'Registrando venta…' : intento ? 'Reintentar el mismo cobro' : 'Cobrar en demo';
+}
+
+function renderizarPedido() {
+  const contenedor = id('lineas');
+  const foco = document.activeElement?.dataset.control;
+  let unidades = 0;
+  const filas = [];
+  const saldos = restantesPedido();
+  for (const [clave, linea] of pedido) {
+    const { cantidad } = linea;
+    const producto = productos.get(linea.producto);
+    unidades += cantidad;
+    const fila = elemento('div', '', 'cart-line');
+    const texto = elemento('div', '', 'cart-item');
+    const variante = varianteLinea(linea);
+    const nombre = producto ? producto.nombre + (variante && !variante.principal ? ` · ${variante.nombre}` : '') : 'Producto del pedido';
+    texto.append(elemento('strong', nombre));
+    const extras = extrasLinea(linea).map(extra => extra.nombre).join(', ');
+    if (extras) texto.append(elemento('small', `+ ${extras}`, 'cart-extras'));
+    texto.append(elemento('small', usd(precioLinea(linea) * cantidad)));
+    const controles = elemento('div', '', 'quantity');
+    for (const [cambio, etiqueta] of [[-1, 'menos'], [1, 'plus']]) {
+      if (cambio > 0) controles.append(elemento('span', String(cantidad)));
+      const control = boton('', '', () => cambiarCantidad(clave, cambio));
+      control.dataset.control = `${clave}-${etiqueta}`;
+      control.setAttribute('aria-label', `${cambio < 0 ? 'Quitar' : 'Agregar'} una unidad de ${nombre}${extras ? ` con ${extras}` : ''}`);
+      control.disabled = Boolean(intento) || (cambio > 0 && (cantidad >= 99 || !hayStock(linea, saldos)));
+      control.append(icono(etiqueta));
+      controles.append(control);
+    }
+    fila.append(producto ? ilustracion(producto, 'thumbnail') : elemento('span'), texto, controles);
+    filas.push(fila);
+  }
+  if (!filas.length) {
+    const vacio = elemento('div', '', 'cart-empty');
+    const dibujo = elemento('span');
+    dibujo.append(icono('bolsa'));
+    vacio.append(dibujo, elemento('strong', 'Tu orden está vacía'), elemento('p', 'Agrega productos desde el catálogo.'));
+    filas.push(vacio);
+  }
+  contenedor.replaceChildren(...filas);
+  if (foco) {
+    const control = [...contenedor.querySelectorAll('button')].find(nodo => nodo.dataset.control === foco);
+    (control && !control.disabled ? control : panelOrden.open ? id('cerrar-orden') : id('busqueda')).focus({ preventScroll: true });
+  }
+  id('pedido-cuenta').textContent = plural(unidades, 'artículo', 'artículos');
+  const cantidad = id('orden-acceso-cantidad');
+  cantidad.hidden = !unidades;
+  cantidad.textContent = plural(unidades, 'artículo', 'artículos');
+  id('orden-acceso-texto').textContent = id('ride').hidden ? 'Ver orden' : 'Ver comprobante';
+  accesoOrden.hidden = !formatoCompacto.matches;
+  id('limpiar').disabled = Boolean(intento) || !pedido.size;
+  renderizarPago();
+}
+
+function limpiarPedido() {
+  pedido.clear();
+  borradorActivo = null;
+  cobro.reset();
+  medios.find(medio => medio.value === config.pago_predeterminado).checked = true;
+}
+
+function sincronizarCatalogo(nuevos, existencias = [...insumos.values()]) {
+  productos = new Map(nuevos.map(p => [p.id, p]));
+  insumos = new Map(existencias.map(insumo => [insumo.id, insumo]));
+  if (!intento) {
+    for (const [clave, linea] of pedido) if (!lineaDisponible(linea)) pedido.delete(clave);
+  }
+  renderizarCategorias();
+  renderizarCatalogo();
+  renderizarPedido();
+  renderizarAdmin();
+  guardarPedido();
+}
+
+async function refrescarCatalogo() {
+  const datos = await solicitar(app.dataset.catalogo);
+  app.dataset.cajaEstado = datos.estado_caja;
+  sincronizarCatalogo(datos.productos, datos.insumos);
+}
+
+function crearToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+    .replace(/^(\w{8})(\w{4})(\w{4})(\w{4})(\w{12})$/, '$1-$2-$3-$4-$5');
+}
+
+cobro.addEventListener('submit', async evento => {
+  evento.preventDefault();
+  if (botonCobrar.disabled) return;
+  const pago = medioActual();
+  const { total, descuento, propina, pagos, recibido } = valoresCobro();
+  intento ??= { token: borradorActivo?.token || crearToken(), pago, pedido: [...pedido.values()], total, recibido, pagos, descuento, propina, comprador: datosComprador() };
+  cobroEnCurso = true;
+  guardarPedido();
+  actualizarBotonesCatalogo();
+  renderizarPedido();
+  id('ride').hidden = true;
+  aviso(id('estado'), '');
+  try {
+    const venta = await solicitar(cobro.action, intento);
+    intento = null;
+    limpiarPedido();
+    aviso(id('estado'), `Venta #${venta.folio} registrada por ${usd(venta.total)}.${venta.cambio > 0 ? ` Cambio ${usd(venta.cambio)}.` : ''}`);
+    id('ride').href = venta.ride;
+    id('ride').hidden = false;
+    if (location.hash === '#historial') cargarHistorial();
+    refrescarCatalogo().catch(() => {});
+    if (location.hash === '#inventario') cargarInventario();
+  } catch (fallo) {
+    if ([400, 403, 409].includes(fallo.status)) {
+      intento = null;
+      let mensaje = fallo.message;
+      if (fallo.status === 409) {
+        try {
+          await refrescarCatalogo();
+        } catch {
+          mensaje += ' Recarga la página para actualizar el catálogo.';
+        }
+      }
+      aviso(id('estado'), mensaje, 'error');
+    } else {
+      aviso(id('estado'), 'No se confirmó la venta. Reintenta el mismo cobro para evitar duplicados.', 'error');
+    }
+  } finally {
+    cobroEnCurso = false;
+    guardarPedido();
+    actualizarBotonesCatalogo();
+    renderizarPedido();
+    if (!id('module-venta').hidden && (!formatoCompacto.matches || panelOrden.open)) {
+      const comprobante = id('ride');
+      const resultado = comprobante.hidden ? id('estado') : comprobante;
+      if (!resultado.hidden) resultado.scrollIntoView({ block: 'nearest' });
+      if (!comprobante.hidden) comprobante.focus({ preventScroll: true });
+    }
+  }
+});
+
+id('busqueda').addEventListener('input', renderizarCatalogo);
+id('guardar-borrador').addEventListener('click', async () => {
+  guardandoBorrador = true;
+  renderizarPago();
+  try {
+    const guardado = await solicitar(app.dataset.borrador, { pedido: [...pedido.values()], borrador: borradorActivo?.id });
+    borradorActivo = { id: guardado.id, token: guardado.token };
+    guardarPedido();
+    aviso(id('estado'), `Borrador #${guardado.id} guardado. Puedes retomarlo en Gestión → Preparación.`);
+  } catch (fallo) {
+    aviso(id('estado'), [400, 403, 409].includes(fallo.status) ? fallo.message : 'No se pudo guardar el borrador.', 'error');
+  } finally {
+    guardandoBorrador = false;
+    renderizarPago();
+  }
+});
+accesoOrden.addEventListener('click', () => {
+  if (!formatoCompacto.matches || panelOrden.open) return;
+  panelOrden.append(orden);
+  panelOrden.showModal();
+  id('cerrar-orden').focus({ preventScroll: true });
+  if (!id('ride').hidden) id('ride').scrollIntoView({ block: 'nearest' });
+});
+id('cerrar-orden').addEventListener('click', () => panelOrden.close());
+panelOrden.addEventListener('close', () => {
+  if (panelOrden.open) return;
+  id('orden-origen').after(orden);
+  if (formatoCompacto.matches && !id('module-venta').hidden) accesoOrden.focus({ preventScroll: true });
+});
+formatoCompacto.addEventListener('change', () => {
+  if (!formatoCompacto.matches && panelOrden.open) panelOrden.close();
+  accesoOrden.hidden = !formatoCompacto.matches;
+});
+cobro.addEventListener('input', () => { renderizarPago(); guardarPedido(); });
+id('exacto').addEventListener('click', () => {
+  id('recibido').value = decimal(valoresCobro().efectivo ?? 0);
+  renderizarPago();
+  guardarPedido();
+});
+id('limpiar').addEventListener('click', () => {
+  limpiarPedido();
+  aviso(id('estado'), '');
+  id('ride').hidden = true;
+  actualizarBotonesCatalogo();
+  renderizarPedido();
+  guardarPedido();
+});
+
+function filaMensaje(columnas, mensaje) {
+  const fila = elemento('tr');
+  const celda = elemento('td', mensaje, 'table-empty');
+  celda.colSpan = columnas;
+  fila.append(celda);
+  return fila;
+}
+
+const toppingsModal = id('toppings-modal');
+const toppingsForm = id('toppings-form');
+const varianteSelect = id('variante-seleccion');
+let heladoPersonalizado;
+
+function personalizacionActual() {
+  const opciones = [...toppingsForm.querySelectorAll('input:checked')].map(campo => Number(campo.value));
+  const elegida = heladoPersonalizado.variantes.find(v => v.id === Number(varianteSelect.value));
+  return lineaBase(heladoPersonalizado.id, elegida?.principal ? null : elegida?.id, opciones);
+}
+
+function actualizarToppings() {
+  const linea = personalizacionActual();
+  const saldos = restantesPedido();
+  const incluidos = varianteLinea(linea)?.incluidos || 0;
+  id('toppings-incluidos').hidden = !incluidos;
+  id('toppings-incluidos').textContent = plural(incluidos, 'topping incluido', 'toppings incluidos');
+  for (const grupo of toppingsForm.querySelectorAll('fieldset')) {
+    const marcados = grupo.querySelectorAll('input:checked').length;
+    for (const campo of grupo.querySelectorAll('input')) {
+      const clave = Number(campo.value);
+      const propuesta = campo.checked ? linea : { ...linea, opciones: [...linea.opciones, clave] };
+      campo.disabled = !campo.checked && (linea.opciones.length >= 20 || marcados >= Number(grupo.dataset.max) || !hayStock(propuesta, saldos));
+      const extra = extrasLinea(propuesta).find(opcion => opcion.id === clave);
+      if (extra) campo.parentElement.querySelector('strong').textContent = extra.precio ? `+${usd(extra.precio)}` : 'Incluido';
+    }
+  }
+  id('toppings-total').textContent = usd(precioLinea(linea));
+  toppingsForm.querySelector('[type=submit]').disabled = !lineaDisponible(linea) || !hayStock(linea, saldos);
+}
+
+function abrirToppings(producto) {
+  heladoPersonalizado = producto;
+  id('toppings-titulo').textContent = `Personaliza ${producto.nombre}`;
+  const saldos = restantesPedido();
+  varianteSelect.replaceChildren(...producto.variantes.map(variante => {
+    const disponible = hayStock(lineaBase(producto.id, variante.id), saldos);
+    const opcion = new Option(`${variante.nombre} · ${usd(variante.precio)}${disponible ? '' : ' · Agotado'}`, variante.id);
+    opcion.disabled = !disponible;
+    return opcion;
+  }));
+  const principal = producto.variantes.find(v => v.principal && hayStock(lineaBase(producto.id, v.id), saldos));
+  if (principal) varianteSelect.value = principal.id;
+  else varianteSelect.selectedIndex = [...varianteSelect.options].findIndex(opcion => !opcion.disabled);
+  id('variante-campo').hidden = producto.variantes.length <= 1;
+  const grupos = producto.grupos.map(grupo => {
+    const filaGrupo = elemento('fieldset', '', 'toppings-field');
+    filaGrupo.dataset.max = grupo.max;
+    const limite = grupo.min ? ` · ${grupo.min} a ${grupo.max}` : ` · hasta ${grupo.max}`;
+    filaGrupo.append(elemento('legend', grupo.nombre + limite));
+    for (const extra of grupo.opciones) {
+      const fila = elemento('label', '', 'topping-option');
+      const campo = elemento('input');
+      campo.type = 'checkbox';
+      campo.value = extra.id;
+      fila.append(campo, elemento('span', extra.nombre), elemento('strong', extra.precio ? `+${usd(extra.precio)}` : 'Incluido'));
+      filaGrupo.append(fila);
+    }
+    return filaGrupo;
+  });
+  id('toppings-lista').replaceChildren(...grupos);
+  aviso(id('toppings-estado'), '');
+  actualizarToppings();
+  toppingsModal.showModal();
+}
+
+for (const clave of ['cerrar-toppings', 'cancelar-toppings']) id(clave).addEventListener('click', () => toppingsModal.close());
+toppingsForm.addEventListener('change', actualizarToppings);
+toppingsForm.addEventListener('submit', evento => {
+  evento.preventDefault();
+  if (agregarProducto(personalizacionActual())) toppingsModal.close();
+  else aviso(id('toppings-estado'), 'No fue posible agregar otra porción con esta selección.', 'error');
+});
+
+function porcionesDisponibles(producto) {
+  if (!producto.receta.length) return null;
+  return Math.min(...producto.receta.map(ingrediente => Math.floor((insumos.get(ingrediente.insumo)?.existencia || 0) / ingrediente.cantidad)));
+}
+
+function renderizarAdmin() {
+  const filtro = normalizar(id('buscar-admin').value.trim());
+  const visibles = [...productos.values()].filter(p => coincide(p, filtro));
+  id('admin-cuenta').textContent = plural(visibles.length, 'producto', 'productos');
+  const filas = visibles.map(producto => {
+    const fila = elemento('tr');
+    const nombre = elemento('th');
+    nombre.scope = 'row';
+    const productoCelda = elemento('span', '', 'table-product');
+    productoCelda.append(ilustracion(producto, 'thumbnail'), elemento('span', producto.nombre));
+    nombre.append(productoCelda);
+    const disponibilidad = elemento('td');
+    const porciones = porcionesDisponibles(producto);
+    const textoEstado = !producto.activo ? 'Oculto' : porciones === 0 ? 'Agotado' : producto.tipo === 'topping' ? 'Como extra' : 'Disponible';
+    disponibilidad.append(elemento('span', textoEstado, `pill${producto.activo ? porciones === 0 ? ' low' : ' available' : ''}`));
+    const accion = elemento('td', '', 'table-action');
+    const editar = boton('Editar', 'secondary', () => abrirProducto(producto));
+    editar.setAttribute('aria-label', `Editar ${producto.nombre}`);
+    accion.append(editar);
+    fila.append(nombre, elemento('td', producto.categoria), elemento('td', usd(producto.precio)), disponibilidad,
+      elemento('td', porciones ?? 'Sin receta'), accion);
+    return fila;
+  });
+  id('tabla-productos').replaceChildren(...(filas.length ? filas : [filaMensaje(6, 'No se encontraron productos.')]));
+}
+
+const dialogo = id('producto-modal');
+const formularioProducto = id('producto-form');
+const editorReceta = id('receta-lista');
+
+function agregarIngrediente(ingrediente, enfocar = false) {
+  if (editorReceta.children.length >= 30) return;
+  const fila = elemento('div', '', 'recipe-row');
+  const seleccion = elemento('select');
+  seleccion.required = true;
+  seleccion.setAttribute('aria-label', 'Insumo');
+  seleccion.append(new Option('Elige un insumo', ''), ...[...insumos.values()].map(insumo => new Option(`${insumo.nombre} (${insumo.unidad})`, insumo.id)));
+  seleccion.value = ingrediente?.insumo ?? '';
+  const cantidad = elemento('input');
+  cantidad.type = 'number';
+  cantidad.min = 0.001;
+  cantidad.step = 0.001;
+  cantidad.max = 1000000;
+  cantidad.required = true;
+  cantidad.placeholder = 'Cantidad';
+  cantidad.setAttribute('aria-label', 'Cantidad por porción');
+  cantidad.value = ingrediente?.cantidad ?? '';
+  const quitar = boton('', 'icon-button', () => { fila.remove(); id('agregar-ingrediente').focus(); });
+  quitar.setAttribute('aria-label', 'Quitar ingrediente');
+  quitar.append(icono('cerrar'));
+  fila.append(seleccion, cantidad, quitar);
+  editorReceta.append(fila);
+  if (enfocar) seleccion.focus();
+}
+
+id('agregar-ingrediente').addEventListener('click', () => agregarIngrediente(null, true));
+
+function abrirProducto(producto) {
+  productoEditado = producto;
+  id('producto-titulo').textContent = producto ? 'Editar producto' : 'Nuevo producto';
+  const campos = formularioProducto.elements;
+  campos.nombre.value = producto?.nombre || '';
+  campos.categoria.value = producto?.categoria || '';
+  campos.precio.value = producto ? decimal(producto.precio) : '';
+  campos.codigo.value = producto?.codigo || '';
+  campos.tarifa.value = producto?.tarifa || '';
+  campos.control.value = producto?.control || 'receta';
+  campos.activo.checked = producto?.activo ?? true;
+  campos.tipo.value = producto?.tipo || 'regular';
+  editorReceta.replaceChildren();
+  for (const ingrediente of producto?.receta || []) agregarIngrediente(ingrediente);
+  const categorias = [...new Set([...productos.values()].map(p => p.categoria))];
+  id('opciones-categoria').replaceChildren(...categorias.map(categoria => new Option(categoria, categoria)));
+  aviso(id('producto-estado'), '');
+  dialogo.showModal();
+}
+
+id('nuevo-producto').addEventListener('click', () => abrirProducto(null));
+id('buscar-admin').addEventListener('input', renderizarAdmin);
+for (const clave of ['cerrar-producto', 'cancelar-producto']) id(clave).addEventListener('click', () => dialogo.close());
+formularioProducto.addEventListener('submit', async evento => {
+  evento.preventDefault();
+  const campos = formularioProducto.elements;
+  const precio = centavos(campos.precio.value);
+  if (precio === null || precio < 1 || precio > 99999) {
+    aviso(id('producto-estado'), 'Ingresa un precio entre $0,01 y $999,99.', 'error');
+    campos.precio.focus();
+    return;
+  }
+  const guardar = formularioProducto.querySelector('[type=submit]');
+  const actual = productoEditado;
+  const receta = [...editorReceta.children].map(fila => ({
+    insumo: Number(fila.querySelector('select').value), cantidad: fila.querySelector('input').valueAsNumber,
+  }));
+  if (new Set(receta.map(ingrediente => ingrediente.insumo)).size !== receta.length) {
+    aviso(id('producto-estado'), 'Selecciona cada insumo una sola vez en la receta.', 'error');
+    return;
+  }
+  guardar.disabled = true;
+  try {
+    const producto = await solicitar(actual?.url || app.dataset.catalogo, {
+      nombre: campos.nombre.value, categoria: campos.categoria.value, precio, activo: campos.activo.checked,
+      tipo: campos.tipo.value, receta, codigo: campos.codigo.value, tarifa: campos.tarifa.value, control: campos.control.value,
+    });
+    productos.set(producto.id, producto);
+    sincronizarCatalogo([...productos.values()]);
+    refrescarCatalogo().catch(() => {});
+    dialogo.close();
+    id('nuevo-producto').focus({ preventScroll: true });
+    toast(actual ? 'Producto actualizado.' : 'Producto creado.');
+  } catch (fallo) {
+    aviso(id('producto-estado'), fallo.status === 400 ? fallo.message : 'No se pudo guardar el producto. Intenta de nuevo.', 'error');
+  } finally {
+    guardar.disabled = false;
+  }
+});
+
+const numeroEntero = new Intl.NumberFormat('es-EC', { maximumFractionDigits: 3 });
+const medida = (cantidad, unidad) => `${numeroEntero.format(cantidad)} ${unidad}`;
+const stockBajo = insumo => insumo.existencia <= insumo.minimo;
+
+function renderizarInventario() {
+  const filtro = normalizar(id('buscar-insumo').value.trim());
+  const soloBajos = id('filtrar-bajo').checked;
+  const visibles = [...insumos.values()].filter(insumo => normalizar(insumo.nombre).includes(filtro) && (!soloBajos || stockBajo(insumo)));
+  const bajos = [...insumos.values()].filter(stockBajo).length;
+  id('stock-cuenta').textContent = `${plural(bajos, 'insumo con stock bajo', 'insumos con stock bajo')}`;
+  const filas = visibles.map(insumo => {
+    const fila = elemento('tr');
+    const nombre = elemento('th', insumo.nombre);
+    nombre.scope = 'row';
+    const estado = elemento('td');
+    const disponible = !stockBajo(insumo);
+    estado.append(elemento('span', disponible ? 'En stock' : insumo.existencia ? 'Stock bajo' : 'Agotado', `pill ${disponible ? 'available' : 'low'}`));
+    const accion = elemento('td', '', 'table-action');
+    const editar = boton('Ajustar stock', 'secondary', () => abrirInsumo(insumo));
+    editar.setAttribute('aria-label', `Ajustar stock de ${insumo.nombre}`);
+    accion.append(editar);
+    fila.append(nombre, elemento('td', medida(insumo.existencia, insumo.unidad)), elemento('td', medida(insumo.minimo, insumo.unidad)), estado, accion);
+    return fila;
+  });
+  id('tabla-insumos').replaceChildren(...(filas.length ? filas : [filaMensaje(5, 'No hay insumos con esos filtros.')]));
+}
+
+let consultaInventario = 0;
+async function cargarInventario() {
+  const solicitud = ++consultaInventario;
+  renderizarInventario();
+  id('tabla-movimientos').replaceChildren(filaMensaje(5, 'Cargando movimientos…'));
+  try {
+    const datos = await solicitar(app.dataset.inventario);
+    if (solicitud !== consultaInventario) return;
+    sincronizarCatalogo([...productos.values()], datos.insumos);
+    renderizarInventario();
+    const filas = datos.movimientos.map(mov => {
+      const fila = elemento('tr');
+      const cantidad = `${mov.cantidad > 0 ? '+' : ''}${medida(mov.cantidad, mov.unidad)}`;
+      fila.append(elemento('td', fechaCorta.format(new Date(mov.fecha))), elemento('td', mov.insumo),
+        elemento('td', mov.venta ? `${mov.tipo} · #${mov.venta}` : mov.compra ? `${mov.tipo} · ${mov.compra}` : mov.tipo), elemento('td', cantidad),
+        elemento('td', medida(mov.saldo, mov.unidad)));
+      return fila;
+    });
+    id('tabla-movimientos').replaceChildren(...(filas.length ? filas : [filaMensaje(5, 'Aún no hay movimientos registrados.')]));
+  } catch {
+    if (solicitud !== consultaInventario) return;
+    id('tabla-movimientos').replaceChildren(filaMensaje(5, 'No se pudo actualizar el inventario. Vuelve a abrir el módulo.'));
+  }
+}
+
+const insumoModal = id('insumo-modal');
+const insumoForm = id('insumo-form');
+let insumoEditado;
+
+function actualizarCamposStock() {
+  const campos = insumoForm.elements;
+  const operacion = campos.operacion.value;
+  const usarCantidad = Boolean(insumoEditado) && operacion !== 'umbral';
+  id('insumo-cantidad-label').hidden = !usarCantidad;
+  campos.cantidad.disabled = !usarCantidad;
+  campos.cantidad.required = usarCantidad;
+  campos.cantidad.min = operacion === 'ajuste' ? 0 : 0.001;
+  if (insumoEditado) {
+    const etiqueta = { entrada: 'Cantidad a agregar', ajuste: 'Cantidad contada', merma: 'Cantidad a descontar' }[operacion] || '';
+    id('insumo-cantidad-texto').textContent = `${etiqueta} (${insumoEditado.unidad})`;
+  }
+}
+
+function abrirInsumo(insumo) {
+  insumoEditado = insumo;
+  insumoForm.reset();
+  const campos = insumoForm.elements;
+  id('insumo-nuevo').hidden = Boolean(insumo);
+  id('insumo-movimiento').hidden = !insumo;
+  for (const nombre of ['nombre', 'unidad', 'existencia']) campos[nombre].disabled = Boolean(insumo);
+  id('insumo-titulo').textContent = insumo ? `Ajustar ${insumo.nombre}` : 'Nuevo insumo';
+  id('insumo-saldo').textContent = insumo ? `Existencia actual ${medida(insumo.existencia, insumo.unidad)}` : '';
+  id('insumo-minimo-texto').textContent = insumo ? `Stock mínimo (${insumo.unidad})` : 'Stock mínimo';
+  campos.minimo.value = insumo?.minimo ?? 0;
+  actualizarCamposStock();
+  aviso(id('insumo-estado'), '');
+  insumoModal.showModal();
+  (insumo ? campos.operacion : campos.nombre).focus();
+}
+
+id('nuevo-insumo').addEventListener('click', () => abrirInsumo(null));
+id('buscar-insumo').addEventListener('input', renderizarInventario);
+id('filtrar-bajo').addEventListener('change', renderizarInventario);
+insumoForm.elements.operacion.addEventListener('change', actualizarCamposStock);
+for (const clave of ['cerrar-insumo', 'cancelar-insumo']) id(clave).addEventListener('click', () => insumoModal.close());
+insumoForm.addEventListener('submit', async evento => {
+  evento.preventDefault();
+  const campos = insumoForm.elements;
+  const guardar = insumoForm.querySelector('[type=submit]');
+  const existente = insumoEditado;
+  const minimo = campos.minimo.valueAsNumber;
+  const datos = existente
+    ? { operacion: campos.operacion.value, cantidad: campos.cantidad.disabled ? null : campos.cantidad.valueAsNumber, minimo }
+    : { nombre: campos.nombre.value, unidad: campos.unidad.value, existencia: campos.existencia.valueAsNumber, minimo };
+  guardar.disabled = true;
+  try {
+    const insumo = await solicitar(existente?.url || app.dataset.inventario, datos);
+    insumos.set(insumo.id, insumo);
+    sincronizarCatalogo([...productos.values()]);
+    insumoModal.close();
+    toast(existente ? 'Inventario actualizado.' : 'Insumo creado.');
+    cargarInventario();
+  } catch (fallo) {
+    aviso(id('insumo-estado'), fallo.status === 400 ? fallo.message : 'No se pudo guardar el inventario. Intenta de nuevo.', 'error');
+  } finally {
+    guardar.disabled = false;
+  }
+});
+
+const filtros = id('filtros');
+let paginaActual = 1;
+let consulta = 0;
+
+async function cargarHistorial(pagina = 1) {
+  const solicitud = ++consulta;
+  const parametros = new URLSearchParams(new FormData(filtros));
+  parametros.set('pagina', pagina);
+  id('tabla-ventas').replaceChildren(filaMensaje(7, 'Cargando ventas…'));
+  id('paginacion').textContent = '';
+  id('anterior').disabled = true;
+  id('siguiente').disabled = true;
+  try {
+    const resultado = await solicitar(`${app.dataset.ventas}?${parametros}`);
+    if (solicitud !== consulta) return;
+    id('ventas-hoy').textContent = resultado.hoy.ventas;
+    id('total-hoy').textContent = usd(resultado.hoy.total);
+    const filas = resultado.ventas.map(venta => {
+      const fila = elemento('tr');
+      const folio = elemento('th', `#${venta.folio}`);
+      folio.scope = 'row';
+      const enlace = elemento('a', 'Ver comprobante', 'secondary');
+      enlace.href = venta.ride;
+      enlace.target = '_blank';
+      enlace.rel = 'noopener';
+      enlace.setAttribute('aria-label', `Ver comprobante ${venta.folio}`);
+      const accion = elemento('td', '', 'table-action');
+      accion.append(enlace);
+      fila.append(folio, elemento('td', fechaCorta.format(new Date(venta.fecha))), elemento('td', venta.pago),
+        elemento('td', venta.unidades), elemento('td', usd(venta.total)), elemento('td', venta.estado), accion);
+      return fila;
+    });
+    id('tabla-ventas').replaceChildren(...(filas.length ? filas : [filaMensaje(7, 'No hay ventas con los filtros seleccionados.')]));
+    paginaActual = resultado.pagina;
+    id('paginacion').textContent = `${plural(resultado.registros, 'venta', 'ventas')} · Página ${paginaActual} de ${resultado.paginas}`;
+    id('anterior').disabled = paginaActual <= 1;
+    id('siguiente').disabled = paginaActual >= resultado.paginas;
+  } catch (fallo) {
+    if (solicitud !== consulta) return;
+    id('tabla-ventas').replaceChildren(filaMensaje(7, fallo.status === 400 ? fallo.message : 'No se pudo cargar el historial. Vuelve a filtrar.'));
+  }
+}
+
+filtros.addEventListener('submit', evento => { evento.preventDefault(); cargarHistorial(); });
+filtros.addEventListener('reset', () => setTimeout(cargarHistorial, 0));
+id('anterior').addEventListener('click', () => cargarHistorial(paginaActual - 1));
+id('siguiente').addEventListener('click', () => cargarHistorial(paginaActual + 1));
+
+const formularioAjustes = id('ajustes');
+formularioAjustes.addEventListener('submit', async evento => {
+  evento.preventDefault();
+  const guardar = formularioAjustes.querySelector('[type=submit]');
+  const campos = formularioAjustes.elements;
+  guardar.disabled = true;
+  try {
+    Object.assign(config, await solicitar(app.dataset.ajustes, {
+      negocio: campos.negocio.value, terminal: campos.terminal.value, pago_predeterminado: campos.pago_predeterminado.value,
+      impresion_automatica: campos.impresion_automatica.checked,
+    }));
+    campos.negocio.value = config.negocio;
+    campos.terminal.value = config.terminal;
+    id('marca').textContent = config.negocio;
+    id('terminal').textContent = config.terminal;
+    document.title = `${config.negocio} | Punto de venta`;
+    if (!pedido.size && !intento) limpiarPedido();
+    guardarPedido();
+    renderizarPago();
+    aviso(id('ajustes-estado'), 'Ajustes guardados.');
+  } catch (fallo) {
+    aviso(id('ajustes-estado'), fallo.status === 400 ? fallo.message : 'No se pudieron guardar los ajustes. Intenta de nuevo.', 'error');
+  } finally {
+    guardar.disabled = false;
+  }
+});
+
+const titulos = { venta: 'Punto de venta', productos: 'Productos', inventario: 'Inventario', historial: 'Historial', ajustes: 'Ajustes' };
+function navegar() {
+  const hash = location.hash.slice(1);
+  const modulo = Object.hasOwn(titulos, hash) ? hash : 'venta';
+  if (modulo !== 'venta' && panelOrden.open) panelOrden.close();
+  for (const enlace of document.querySelectorAll('[data-module]')) {
+    const actual = enlace.dataset.module === modulo;
+    if (actual) enlace.setAttribute('aria-current', 'page');
+    else enlace.removeAttribute('aria-current');
+    id(`module-${enlace.dataset.module}`).hidden = !actual;
+  }
+  id('titulo-modulo').textContent = titulos[modulo];
+  if (modulo === 'historial') cargarHistorial();
+  if (modulo === 'inventario') cargarInventario();
+}
+
+window.addEventListener('hashchange', () => {
+  if (location.hash === '#contenido') return;
+  navegar();
+  id('contenido').focus();
+  window.scrollTo(0, 0);
+});
+id('fecha-actual').textContent = new Intl.DateTimeFormat('es-EC', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'America/Guayaquil' }).format(new Date());
+restaurarPedido();
+retomarBorrador();
+if (intento) aviso(id('estado'), 'Hay un cobro pendiente de confirmar. Reintenta el mismo cobro.', 'error');
+renderizarCategorias();
+renderizarCatalogo();
+renderizarPedido();
+renderizarAdmin();
+navegar();

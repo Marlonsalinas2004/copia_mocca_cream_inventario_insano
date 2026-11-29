@@ -1,0 +1,56 @@
+.finanzas { gap: 16px; }
+.fin-marca { display: flex; align-items: center; gap: 11px; }
+.fin-icon { display: grid; place-items: center; width: 41px; height: 41px; flex: none; color: var(--brand); background: var(--lavender); border-radius: 12px; }
+.fin-navegacion { display: flex; flex-wrap: wrap; gap: 7px; }
+.fin-navegacion a { display: inline-flex; align-items: center; gap: 7px; padding: 8px 13px; min-height: 42px; border: 1px solid var(--line); border-radius: 10px; background: var(--white); color: var(--muted); font-size: .92rem; font-weight: 700; }
+.fin-navegacion a[aria-current] { color: #5429a3; background: var(--lavender); border-color: #d5c3f7; }
+.fin-navegacion svg { width: 18px; height: 18px; }
+.fin-cabecera { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 20px; align-items: center; padding: 17px 18px; }
+.fin-cabecera h2 { margin-bottom: 3px; font-size: 1.55rem; letter-spacing: -.04em; }
+.fin-cabecera .pill { justify-self: start; }
+.fin-filtro { display: flex; flex-wrap: wrap; gap: 6px; align-items: end; }
+.fin-filtro label { display: grid; gap: 3px; font-size: .85rem; font-weight: 700; }
+.fin-filtro input[type='date'] { min-width: 145px; }
+.fin-periodo { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 9px; padding-top: 11px; margin-top: 4px; border-top: 1px solid var(--line); }
+.fin-metricas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 11px; }
+.fin-metricas.fin-ventas-metricas { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.fin-metricas .stat { padding: 13px 15px; }
+.fin-metrica-principal { background: #f3edfe; border-color: #e0d2f4; }
+.fin-metrica-principal strong { color: #432182; }
+.fin-metricas p { margin-top: 3px; color: var(--muted); font-size: .82rem; }
+.fin-metricas strong { overflow-wrap: anywhere; }
+.fin-acciones, .fin-distribucion { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.fin-distribucion { grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); }
+.fin-distribucion > section { align-content: start; }
+.fin-form.caja-form { max-width: none; }
+.fin-cifras, .fin-apuntes { margin: 0; display: grid; gap: 7px; }
+.fin-cifras { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.fin-cifras > div, .fin-apuntes > div { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 3px 12px; padding: 8px 10px; background: #faf7fc; border-radius: 8px; }
+.fin-cifras dt, .fin-apuntes dt { color: var(--muted); font-size: .89rem; }
+.fin-cifras dd, .fin-apuntes dd { margin: 0; font-weight: 700; }
+.fin-detalle { padding: 13px 18px; }
+.fin-detalle[open] > summary { margin-bottom: 8px; }
+.finanzas .fin-enlace, .finanzas .notice a { font-weight: 700; text-decoration: underline; }
+.fin-negativo { color: #9a2944; }
+.fin-positivo { color: #296440; }
+.finanzas tfoot { font-weight: 750; background: #f6f0fc; }
+
+.fin-grafico { display: flex; gap: clamp(3px, 1vw, 14px); align-items: flex-end; min-height: 142px; overflow: hidden; }
+.fin-barra { flex: 1; min-width: 0; display: grid; gap: 4px; text-align: center; }
+.fin-barra-pista { position: relative; height: 110px; border-bottom: 1px solid #d9cee8; background: #faf7fd; border-radius: 5px 5px 0 0; }
+.fin-barra-pista span { position: absolute; inset: auto 0 0; height: var(--monto); border-radius: 5px 5px 0 0; background: #8056cc; }
+.fin-grafico-mixto .fin-barra-pista { border-bottom: none; background: linear-gradient(to bottom, #faf7fd 49.5%, #d9cee8 49.5% 50.5%, #fcf6f7 50.5%); }
+.fin-grafico-mixto .fin-barra-pista span { bottom: 50%; height: calc(var(--monto) / 2); }
+.fin-grafico-mixto .fin-barra-negativa .fin-barra-pista span { top: 50%; bottom: auto; background: #bd5c77; border-radius: 0 0 5px 5px; }
+.fin-barra-eje { min-height: 18px; white-space: nowrap; color: var(--muted); font-size: .77rem; line-height: 1.2; }
+@media (max-width: 760px) {
+  .fin-cabecera { grid-template-columns: 1fr; padding: 13px; }
+  .fin-acciones, .fin-distribucion { grid-template-columns: 1fr; }
+  .fin-metricas.fin-ventas-metricas, .fin-cifras { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 450px) {
+  .fin-metricas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fin-metricas:not(.fin-ventas-metricas) .fin-metrica-principal { grid-column: 1 / -1; }
+  .fin-grafico { gap: 4px; }
+  .fin-barra-eje { font-size: .69rem; }
+}

@@ -1,0 +1,91 @@
+{% load static caja_dinero %}<!doctype html>
+<html lang="es-EC">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual">
+  <title>Gestión | {{ ctx.empresa }}</title>
+  <link rel="stylesheet" href="{% static 'caja/caja.css' %}">
+  <link rel="stylesheet" href="{% static 'caja/tablet.css' %}">
+  <link rel="icon" href="{% static 'caja/favicon.svg' %}" type="image/svg+xml">
+</head>
+<body>
+{% include 'iconos.html' %}
+<header class="topbar gestion-top">
+  <div><h1>Gestión de {{ ctx.empresa }}</h1><p class="muted">{{ ctx.local.nombre }} · {{ ctx.punto.descripcion }} · {{ ctx.operador.nombre }}</p></div>
+  <div class="top-meta"><span class="demo-badge"><i></i> Modo demo</span><a class="secondary" href="{% url 'finanzas' %}">Finanzas</a><a class="secondary" href="{% url 'caja' %}">Ir a la caja</a></div>
+</header>
+<main class="gestion">
+  <nav class="gestion-tabs" aria-label="Áreas de gestión">
+    {% for codigo, etiqueta in secciones %}<a class="chip" href="?seccion={{ codigo }}" {% if seccion == codigo %}aria-current="page"{% endif %}>{{ etiqueta }}</a>{% endfor %}
+  </nav>
+  {% if mensaje %}<p class="notice" role="status">{{ mensaje }}</p>{% endif %}
+  {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+
+  {% if seccion == 'organizacion' %}
+  <section class="surface gestion-box">
+    <div class="section-head"><div><h2>Punto de trabajo</h2><p>Cambia de local, punto de emisión u operador de demostración.</p></div></div>
+    <form method="post" class="gestion-form compact-form">{% csrf_token %}<input type="hidden" name="accion" value="contexto">{{ cambio.as_div }}<button class="primary" type="submit">Usar este punto</button></form>
+  </section>
+  {% endif %}
+
+  {% if recursos %}
+  <nav class="gestion-tabs" aria-label="Catálogos disponibles">
+    {% for codigo, etiqueta in recursos %}<a class="chip" href="?seccion={{ seccion }}&amp;recurso={{ codigo }}" {% if recurso == codigo %}aria-current="page"{% endif %}>{{ etiqueta }}</a>{% endfor %}
+    {% if seccion == 'catalogos' %}<a class="chip" href="{% url 'caja' %}#productos">Productos y recetas base</a>{% endif %}
+  </nav>
+  {% endif %}
+  {% if catalogo %}
+  <section class="surface gestion-box">
+    <div class="section-head"><div><h2>{{ catalogo.nombre }}</h2></div>{% if objeto %}<a class="secondary" href="?seccion={{ seccion }}&amp;recurso={{ recurso }}">Nuevo registro</a>{% endif %}</div>
+    <form method="post" class="gestion-form">{% csrf_token %}<input type="hidden" name="accion" value="catalogo">{{ catalogo.form.as_div }}<div><button class="primary" type="submit">{% if objeto %}Guardar cambios{% else %}Crear registro{% endif %}</button></div></form>
+    <div class="table-wrap"><table><thead><tr>{% for cabecera in catalogo.cabeceras %}<th scope="col">{{ cabecera }}</th>{% endfor %}<th scope="col">Acciones</th></tr></thead><tbody>
+      {% for pk, celdas in catalogo.filas %}<tr>{% for celda in celdas %}<td>{{ celda }}</td>{% endfor %}<td><a class="secondary" href="?seccion={{ seccion }}&amp;recurso={{ recurso }}&amp;editar={{ pk }}">Editar</a></td></tr>{% empty %}<tr><td class="table-empty" colspan="6">Aún no hay registros.</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% if catalogo.pagina.paginator.num_pages > 1 %}<div class="form-actions pagination">{% if catalogo.pagina.has_previous %}<a class="secondary" href="?seccion={{ seccion }}&amp;recurso={{ recurso }}&amp;pagina={{ catalogo.pagina.previous_page_number }}">Anterior</a>{% endif %}<span>Página {{ catalogo.pagina.number }} de {{ catalogo.pagina.paginator.num_pages }}</span>{% if catalogo.pagina.has_next %}<a class="secondary" href="?seccion={{ seccion }}&amp;recurso={{ recurso }}&amp;pagina={{ catalogo.pagina.next_page_number }}">Siguiente</a>{% endif %}</div>{% endif %}
+  </section>
+  {% endif %}
+
+  {% if seccion == 'compras' %}
+    {% if puede_bodega %}
+    <section class="surface gestion-box">
+      <div class="section-head"><div><h2>Registrar compra</h2><p>Las cantidades ingresan al inventario de {{ ctx.local.nombre }}.</p></div></div>
+      <form method="post" class="gestion-form" id="compra-form">{% csrf_token %}<input type="hidden" name="accion" value="compra">{{ compra.as_div }}
+        <div class="form-span compra-lineas"><h3>Insumos comprados</h3>{{ lineas.management_form }}{{ lineas.non_form_errors }}<div id="compra-lineas">
+          {% for fila in lineas %}<div class="compra-linea">{{ fila.as_div }}</div>{% endfor %}
+        </div><template id="compra-linea-template"><div class="compra-linea">{{ lineas.empty_form.as_div }}</div></template><button type="button" class="secondary" id="compra-agregar">Agregar línea</button></div>
+        <div><button class="primary" type="submit">Registrar compra</button></div>
+      </form>
+    </section>
+    <section class="surface gestion-box"><h2>Compras recientes</h2><div class="table-wrap"><table><thead><tr><th>Factura</th><th>Proveedor</th><th>Fecha</th><th>Detalle</th><th>Subtotal</th><th>IVA</th><th>Total</th></tr></thead><tbody>
+      {% for registro in compras %}<tr><th scope="row">{{ registro.numero_factura }}</th><td>{{ registro.proveedor }}</td><td>{{ registro.fecha|date:'d/m/Y' }}</td><td><details><summary>Ver insumos</summary><ul>{% for linea in registro.detalles.all %}<li>{{ linea.insumo }} · {{ linea.cantidad }} {{ linea.insumo.unidad }} · {{ linea.subtotal|usd }}</li>{% endfor %}</ul></details></td><td>{{ registro.subtotal|usd }}</td><td>{{ registro.iva|usd }}</td><td>{{ registro.total|usd }}</td></tr>{% empty %}<tr><td class="table-empty" colspan="7">Todavía no hay compras registradas en este local.</td></tr>{% endfor %}
+    </tbody></table></div></section>
+    {% else %}<p class="notice error">Esta área está disponible para Bodega o Administración.</p>{% endif %}
+  {% endif %}
+
+  {% if seccion == 'pedidos' %}
+    {% if puede_caja %}<section class="surface gestion-box"><h2>Borradores de este punto</h2><div class="table-wrap"><table><thead><tr><th>Pedido</th><th>Fecha</th><th>Total estimado</th><th>Acciones</th></tr></thead><tbody>
+      {% for borrador in borradores %}<tr><th scope="row">#{{ borrador.pk|stringformat:'06d' }}</th><td>{{ borrador.fecha|date:'d/m/Y H:i' }}</td><td>{{ borrador.total_centavos|usd }}</td><td><a class="secondary" href="{% url 'caja' %}?borrador={{ borrador.pk }}">Retomar pedido</a></td></tr>{% empty %}<tr><td class="table-empty" colspan="4">Aún no hay borradores guardados.</td></tr>{% endfor %}
+    </tbody></table></div></section><section class="surface gestion-box"><h2>Preparación de pedidos</h2><div class="table-wrap"><table><thead><tr><th>Folio</th><th>Productos</th><th>Estado</th></tr></thead><tbody>
+      {% for pedido in pedidos %}<tr><th scope="row">#{{ pedido.pk|stringformat:'06d' }}</th><td>{% for linea in pedido.detalles.all %}<p>{{ linea.cantidad }} × {{ linea.nombre }}{% for extra in linea.toppings %} · {{ extra.nombre }}{% endfor %}</p>{% endfor %}</td><td><form method="post" class="form-actions">{% csrf_token %}<input type="hidden" name="accion" value="preparacion"><input type="hidden" name="venta" value="{{ pedido.pk }}"><select name="estado" aria-label="Estado del pedido {{ pedido.pk }}">{% for codigo, etiqueta in estados %}<option value="{{ codigo }}" {% if pedido.preparacion == codigo %}selected{% endif %}>{{ etiqueta }}</option>{% endfor %}</select><button class="secondary" type="submit">Actualizar</button></form></td></tr>{% empty %}<tr><td class="table-empty" colspan="3">Este local todavía no tiene pedidos.</td></tr>{% endfor %}
+    </tbody></table></div></section>{% else %}<p class="notice error">Esta área está disponible para Caja o Administración.</p>{% endif %}
+  {% endif %}
+
+  {% if seccion == 'documentos' %}
+    {% if puede_caja %}<section class="surface gestion-box"><div class="section-head"><div><h2>Comprobantes de demostración</h2><p>Consulta facturas, XML simulados y notas de crédito.</p></div></div>
+      {% for doc in documentos %}<article class="documento-item"><div class="section-head"><div><h3>{{ doc.get_tipo_display }} {{ doc.numero }}</h3><p>{{ doc.venta.comprador.nombre }} · {{ doc.valor_total|usd }} · {{ doc.get_estado_sri_display }} · {{ doc.intentos }} intento{{ doc.intentos|pluralize }}</p>{% if doc.motivo %}<p>{{ doc.motivo }}</p>{% endif %}</div>
+      <div class="form-actions"><a class="secondary" href="{% url 'ride' doc.venta.token %}{% if doc.tipo == '04' %}?nota=1{% endif %}">Ver comprobante</a>{% if doc.xml_demo %}<a class="secondary" href="{% url 'xml_demo' doc.pk %}">XML demo</a>{% endif %}</div></div>
+      <form method="post" class="form-actions">{% csrf_token %}<input type="hidden" name="documento" value="{{ doc.pk }}">
+        {% if doc.estado_sri != 'autorizado' %}<button class="secondary" name="accion" value="reintentar">Reintentar autorización</button>{% endif %}
+        {% if doc.tipo == '01' and doc.venta.estado == 'emitida' and doc.estado_sri != 'enviado' %}<button class="secondary" name="accion" value="enviar">Simular recepción</button>{% endif %}
+        {% if doc.tipo == '01' and doc.venta.estado == 'emitida' and doc.estado_sri == 'autorizado' %}<button class="secondary" name="accion" value="rechazar">Simular rechazo</button>{% endif %}
+        {% if doc.enviado_correo %}<span class="pill available">Correo simulado</span>{% elif doc.venta.comprador.correo and doc.estado_sri == 'autorizado' %}<button class="secondary" name="accion" value="correo">Simular envío por correo</button>{% endif %}
+      </form>
+      {% if doc.tipo == '01' and doc.venta.estado == 'emitida' and doc.estado_sri == 'autorizado' %}<details><summary>Anular y emitir nota de crédito</summary><form class="gestion-form caja-form" method="post">{% csrf_token %}<input type="hidden" name="accion" value="anular"><input type="hidden" name="documento" value="{{ doc.pk }}"><label>Motivo<input name="motivo" maxlength="300" required></label><label class="checkbox"><input type="checkbox" name="reponer"> Devolver los ingredientes al inventario</label><div><button type="submit" class="secondary">Emitir nota de crédito demo</button></div></form></details>{% endif %}
+      {% if doc.tipo == '01' and doc.venta.estado == 'anulada' %}<span class="pill low">Venta anulada</span>{% endif %}</article>{% empty %}<p class="muted">Todavía no hay comprobantes en este local.</p>{% endfor %}
+    </section>{% else %}<p class="notice error">Esta área está disponible para Caja o Administración.</p>{% endif %}
+  {% endif %}
+</main>
+<script defer src="{% static 'caja/gestion.js' %}"></script>
+<script defer src="{% static 'caja/tablet.js' %}"></script>
+</body>
+</html>

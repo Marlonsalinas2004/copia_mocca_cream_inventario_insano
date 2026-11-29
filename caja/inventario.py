@@ -1,0 +1,144 @@
+from django import forms
+from django.db import transaction
+from django.http import JsonResponse
+from django.shortcuts import get_object_or_404
+from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods, require_POST
+
+from .models import Insumo, MovimientoInventario, Operador, StockLocal, TipoMovimiento, UnidadMedida
+from .operaciones import ErrorOperacion, contexto
+from .peticiones import datos_json, error
+
+
+MAX_EXISTENCIA = 100_000_000
+
+
+class FormularioInsumo(forms.Form):
+    nombre = forms.CharField(max_length=80)
+    unidad = forms.ModelChoiceField(queryset=UnidadMedida.objects.all(), to_field_name='abreviatura')
+    existencia = forms.DecimalField(min_value=0, max_value=MAX_EXISTENCIA, max_digits=12, decimal_places=3)
+    minimo = forms.DecimalField(min_value=0, max_value=MAX_EXISTENCIA, max_digits=12, decimal_places=3)
+
+
+class FormularioMovimiento(forms.Form):
+    operacion = forms.ChoiceField(choices=[
+        (TipoMovimiento.ENTRADA, 'Reposición'), (TipoMovimiento.AJUSTE, 'Ajuste por conteo'),
+        (TipoMovimiento.MERMA, 'Merma'), ('umbral', 'Solo mínimo'),
+    ])
+    cantidad = forms.DecimalField(min_value=0, max_value=MAX_EXISTENCIA, max_digits=12, decimal_places=3, required=False)
+    minimo = forms.DecimalField(min_value=0, max_value=MAX_EXISTENCIA, max_digits=12, decimal_places=3)
+
+    def clean(self):
+        datos = super().clean()
+        operacion = datos.get('operacion')
+        cantidad = datos.get('cantidad')
+        if operacion in (TipoMovimiento.ENTRADA, TipoMovimiento.MERMA) and not cantidad:
+            self.add_error('cantidad', 'Ingresa una cantidad mayor a cero.')
+        if operacion == TipoMovimiento.AJUSTE and cantidad is None:
+            self.add_error('cantidad', 'Ingresa la cantidad contada.')
+        return datos
+
+
+def datos_insumo(insumo, saldo=0):
+    return {'id': insumo.pk, 'nombre': insumo.nombre, 'unidad': insumo.unidad,
+            'existencia': float(saldo), 'minimo': float(insumo.minimo),
+            'url': reverse('actualizar_insumo', args=[insumo.pk])}
+
+
+def saldos_local(local, insumos=None):
+    stocks = StockLocal.objects.filter(local=local)
+    if insumos is not None:
+        stocks = stocks.filter(insumo_id__in=insumos)
+    return dict(stocks.values_list('insumo_id', 'cantidad'))
+
+
+def existencias(ctx):
+    saldos = saldos_local(ctx.local)
+    return [datos_insumo(insumo, saldos.get(insumo.pk, 0)) for insumo in
+            Insumo.objects.filter(empresa=ctx.empresa, activo=True).order_by('nombre')]
+
+
+def movimientos_recientes(ctx):
+    return [
+        {'insumo': mov.insumo.nombre, 'unidad': mov.insumo.unidad, 'tipo': mov.get_tipo_display(),
+         'cantidad': float(mov.cantidad), 'saldo': float(mov.saldo),
+         'fecha': timezone.localtime(mov.fecha).isoformat(),
+         'venta': f'{mov.venta_id:06d}' if mov.venta_id else None,
+         'compra': mov.detalle_compra.compra.numero_factura if mov.detalle_compra_id else None}
+        for mov in MovimientoInventario.objects.filter(local=ctx.local).select_related('insumo', 'detalle_compra__compra').order_by('-id')[:30]
+    ]
+
+
+def mover_stock(ctx, insumo, diferencia, tipo, **referencias):
+    stock, _ = StockLocal.objects.get_or_create(insumo=insumo, local=ctx.local)
+    saldo = stock.cantidad + diferencia
+    if saldo < 0 or saldo > MAX_EXISTENCIA:
+        raise ErrorOperacion(f'Cantidad fuera del saldo permitido para {insumo.nombre}.')
+    stock.cantidad = saldo
+    stock.save(update_fields=['cantidad'])
+    if ctx.local.pk == 1:
+        Insumo.objects.filter(pk=insumo.pk).update(existencia=saldo)
+    if diferencia:
+        costo = referencias.pop('costo_unitario', insumo.costo_unitario)
+        MovimientoInventario.objects.create(insumo=insumo, local=ctx.local, operador=ctx.operador,
+                                            tipo=tipo, cantidad=diferencia, saldo=saldo,
+                                            costo_unitario=costo, **referencias)
+    return saldo
+
+
+@never_cache
+@require_http_methods(['GET', 'POST'])
+def inventario(request):
+    ctx = contexto(request)
+    if request.method == 'GET':
+        return JsonResponse({'insumos': existencias(ctx), 'movimientos': movimientos_recientes(ctx)})
+    if not ctx.puede(Operador.Rol.BODEGA):
+        return error('Tu rol no permite modificar el inventario.', status=403)
+    return crear_insumo(request, ctx)
+
+
+@transaction.atomic
+def crear_insumo(request, ctx):
+    try:
+        formulario = FormularioInsumo(datos_json(request))
+    except ValueError:
+        return error('Revisa los datos del insumo.')
+    if not formulario.is_valid():
+        return error('Completa los datos del insumo con cantidades válidas.')
+    datos = formulario.cleaned_data
+    if Insumo.objects.filter(empresa=ctx.empresa, nombre__iexact=datos['nombre']).exists():
+        return error('Ya existe un insumo con ese nombre.')
+    medida = datos['unidad']
+    insumo = Insumo.objects.create(empresa=ctx.empresa, nombre=datos['nombre'], medida=medida,
+                                   unidad=medida.abreviatura, minimo=datos['minimo'])
+    saldo = mover_stock(ctx, insumo, datos['existencia'], TipoMovimiento.APERTURA)
+    return JsonResponse(datos_insumo(insumo, saldo))
+
+
+@require_POST
+@transaction.atomic
+def actualizar_insumo(request, pk):
+    ctx = contexto(request)
+    if not ctx.puede(Operador.Rol.BODEGA):
+        return error('Tu rol no permite modificar el inventario.', status=403)
+    insumo = get_object_or_404(Insumo, pk=pk, empresa=ctx.empresa, activo=True)
+    try:
+        formulario = FormularioMovimiento(datos_json(request))
+    except ValueError:
+        return error('Revisa los datos del movimiento.')
+    if not formulario.is_valid():
+        return error('Ingresa cantidades válidas para el movimiento y el mínimo.')
+    datos = formulario.cleaned_data
+    operacion = datos['operacion']
+    anterior = saldos_local(ctx.local, [pk]).get(pk, 0)
+    diferencias = {TipoMovimiento.ENTRADA: lambda: datos['cantidad'], TipoMovimiento.MERMA: lambda: -datos['cantidad'],
+                   TipoMovimiento.AJUSTE: lambda: datos['cantidad'] - anterior}
+    diferencia = diferencias[operacion]() if operacion in diferencias else 0
+    if not 0 <= anterior + diferencia <= MAX_EXISTENCIA:
+        return error('El movimiento supera la existencia disponible o el máximo permitido.')
+    insumo.minimo = datos['minimo']
+    insumo.save(update_fields=['minimo'])
+    saldo = mover_stock(ctx, insumo, diferencia, operacion)
+    return JsonResponse(datos_insumo(insumo, saldo))

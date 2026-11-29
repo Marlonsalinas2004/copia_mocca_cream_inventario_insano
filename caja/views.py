@@ -1,0 +1,352 @@
+from datetime import date
+from decimal import Decimal
+from uuid import UUID, uuid4
+
+from django import forms
+from django.core.paginator import Paginator
+from django.db import transaction
+from django.db.models import Count, Sum
+from django.http import JsonResponse
+from django.shortcuts import get_object_or_404, render
+from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_GET, require_POST, require_http_methods
+
+from .inventario import existencias
+from .models import (
+    Categoria, ComprobanteElectronico, Configuracion, Factura, FormaPago, GrupoOpciones, Impresion,
+    IngredienteProducto, Insumo, MetodoPago, Opcion, Operador, Producto, ProductoGrupo, TarifaIVA,
+    TipoIdentificacion, TipoProducto, UnidadMedida, Variante, Venta,
+)
+from .operaciones import ErrorOperacion, contexto, dinero, estado_caja
+from .peticiones import datos_json, error
+from .ventas import calcular_importes, confirmar_venta, identificador_valido, obtener_pedido, preparar_lineas
+
+
+class FormularioProducto(forms.Form):
+    nombre = forms.CharField(max_length=80)
+    categoria = forms.CharField(max_length=40)
+    precio = forms.IntegerField(min_value=1, max_value=99999)
+    activo = forms.BooleanField(required=False)
+    tipo = forms.ChoiceField(choices=TipoProducto.choices, required=False)
+    codigo = forms.CharField(max_length=25, required=False)
+    tarifa = forms.ModelChoiceField(queryset=TarifaIVA.objects.all(), required=False)
+    control = forms.ChoiceField(choices=[('receta', 'Por receta'), ('unidad', 'Por unidad')], required=False)
+
+
+class FormularioConfiguracion(forms.ModelForm):
+    class Meta:
+        model = Configuracion
+        fields = ['negocio', 'terminal', 'pago_predeterminado', 'impresion_automatica']
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['pago_predeterminado'] = forms.ChoiceField(choices=medios_activos())
+
+
+def medios_activos():
+    return list(FormaPago.objects.filter(activa=True).order_by('id').values_list('codigo', 'nombre'))
+
+
+def configuracion():
+    return Configuracion.objects.filter(pk=1).first() or Configuracion(pk=1)
+
+
+def datos_configuracion(config):
+    return {campo: getattr(config, campo) for campo in FormularioConfiguracion.Meta.fields}
+
+
+def datos_receta(receta):
+    return [{'insumo': ingrediente.insumo_id, 'cantidad': float(ingrediente.cantidad)} for ingrediente in receta]
+
+
+def datos_producto(producto):
+    grupos = []
+    for enlace in producto.grupos_asignados.all():
+        grupo = enlace.grupo
+        opciones = []
+        for opcion in grupo.opciones.all():
+            extra = opcion.producto_extra
+            if opcion.activo and (extra is None or extra.activo):
+                opciones.append({'id': opcion.pk, 'nombre': opcion.nombre, 'precio': opcion.precio_extra + (extra.precio_centavos if extra else 0),
+                                 'extra': opcion.producto_extra_id, 'insumo': opcion.insumo_id, 'cantidad': float(opcion.cantidad_consumo)})
+        grupos.append({'id': grupo.pk, 'nombre': grupo.nombre, 'tipo': grupo.tipo_consumo,
+                      'min': grupo.min_seleccion, 'max': grupo.max_seleccion, 'opciones': opciones})
+    return {
+        'id': producto.pk, 'nombre': producto.nombre, 'categoria': producto.familia.nombre if producto.familia else producto.categoria,
+        'precio': producto.precio_centavos, 'activo': producto.activo, 'categoria_activa': bool(producto.familia and producto.familia.activo),
+        'tipo': producto.tipo, 'codigo': producto.codigo, 'tarifa': producto.tarifa_id,
+        'control': producto.control_inventario,
+        'receta': datos_receta(producto.receta.all()), 'grupos': grupos,
+        'variantes': [{'id': variante.pk, 'nombre': variante.nombre, 'precio': variante.precio_centavos,
+                       'principal': variante.principal, 'porcion': float(variante.porcion_base), 'max_sabores': variante.max_sabores,
+                       'incluidos': variante.toppings_incluidos, 'receta': datos_receta(variante.receta.all())}
+                      for variante in producto.variantes.all() if variante.activo],
+        'url': reverse('editar_producto', args=[producto.pk]),
+    }
+
+
+def catalogo(ctx):
+    productos = Producto.objects.filter(empresa=ctx.empresa).select_related('familia').prefetch_related(
+        'receta', 'variantes__receta', 'grupos_asignados__grupo__opciones__producto_extra',
+    ).order_by('familia__orden', 'id')
+    return [datos_producto(producto) for producto in productos]
+
+
+@never_cache
+@require_GET
+def caja(request):
+    ctx = contexto(request)
+    config = configuracion()
+    config.negocio = str(ctx.empresa)
+    config.terminal = ctx.punto.descripcion
+    metodos = medios_activos()
+    if config.pago_predeterminado not in dict(metodos):
+        config.pago_predeterminado = metodos[0][0]
+    borrador = request.GET.get('borrador', '')
+    borrador = get_object_or_404(Venta, pk=borrador, punto=ctx.punto, estado=Venta.Estado.BORRADOR) if borrador.isdecimal() else None
+    estado = estado_caja(ctx.punto)
+    return render(request, 'caja.html', {
+        'productos': catalogo(ctx), 'insumos': existencias(ctx), 'metodos': metodos,
+        'tipos_productos': TipoProducto.choices, 'unidades_insumo': UnidadMedida.objects.values_list('abreviatura', 'nombre'),
+        'tipos_id': TipoIdentificacion.objects.exclude(codigo_sri='07'), 'tarifas': TarifaIVA.objects.all(),
+        'contexto': ctx, 'caja_abierta': estado == 'abierta', 'estado_caja': estado,
+        'config': config, 'config_json': datos_configuracion(config), 'borrador': datos_borrador(borrador) if borrador else None,
+    })
+
+
+@never_cache
+@require_http_methods(['GET', 'POST'])
+def productos(request):
+    ctx = contexto(request)
+    if request.method == 'GET':
+        estado = estado_caja(ctx.punto)
+        return JsonResponse({'productos': catalogo(ctx), 'insumos': existencias(ctx), 'caja_abierta': estado == 'abierta', 'estado_caja': estado})
+    return guardar_producto(request, ctx, Producto(empresa=ctx.empresa))
+
+
+@require_POST
+@transaction.atomic
+def editar_producto(request, pk):
+    ctx = contexto(request)
+    return guardar_producto(request, ctx, get_object_or_404(Producto, pk=pk, empresa=ctx.empresa))
+
+
+campo_cantidad = forms.DecimalField(min_value=Decimal('0.001'), max_value=1_000_000, max_digits=12, decimal_places=3)
+
+
+def obtener_receta(ctx, receta):
+    if not isinstance(receta, list) or len(receta) > 30:
+        raise ValueError
+    cantidades = {}
+    for fila in receta:
+        if not isinstance(fila, dict):
+            raise ValueError
+        insumo = fila.get('insumo')
+        if not identificador_valido(insumo) or insumo in cantidades or isinstance(fila.get('cantidad'), bool):
+            raise ValueError
+        cantidades[insumo] = campo_cantidad.clean(fila.get('cantidad'))
+    if Insumo.objects.filter(empresa=ctx.empresa, pk__in=cantidades).count() != len(cantidades):
+        raise ValueError
+    return cantidades
+
+
+@transaction.atomic
+def guardar_producto(request, ctx, producto):
+    if not ctx.puede():
+        return error('Solo Administración puede editar productos.', status=403)
+    try:
+        entrada = datos_json(request)
+        receta = obtener_receta(ctx, entrada['receta']) if 'receta' in entrada else None
+    except (ValueError, forms.ValidationError):
+        return error('Revisa los datos del producto. La receta requiere insumos distintos y cantidades válidas.')
+    formulario = FormularioProducto(entrada)
+    if not formulario.is_valid():
+        return error('Completa el nombre, la categoría y el tipo e ingresa un precio válido.')
+    datos = formulario.cleaned_data
+    control = datos['control'] or producto.control_inventario
+    if control == 'unidad':
+        cantidades = list(receta.values()) if receta is not None else list(producto.receta.values_list('cantidad', flat=True)) if producto.pk else []
+        if cantidades != [1]:
+            return error('El control por unidad requiere un solo insumo, a razón de una unidad por porción.')
+    codigo = datos['codigo'] or producto.codigo
+    if codigo and Producto.objects.filter(empresa=ctx.empresa, codigo=codigo).exclude(pk=producto.pk).exists():
+        return error('Ya existe un producto con ese código.')
+    familia, _ = Categoria.objects.get_or_create(empresa=ctx.empresa, nombre=datos['categoria'])
+    tipo_anterior = producto.tipo
+    producto.nombre = datos['nombre']
+    producto.categoria = familia.nombre
+    producto.familia = familia
+    producto.precio_centavos = datos['precio']
+    producto.activo = datos['activo']
+    producto.tipo = datos['tipo'] or producto.tipo
+    producto.codigo = codigo
+    producto.control_inventario = control
+    if 'tarifa' in entrada or producto.tarifa_id is None:
+        producto.tarifa = datos['tarifa'] or TarifaIVA.objects.filter(porcentaje=0).first()
+    producto.save()
+    if not producto.codigo:
+        producto.codigo = f'P{producto.pk:04}'
+        if Producto.objects.filter(empresa=ctx.empresa, codigo=producto.codigo).exclude(pk=producto.pk).exists():
+            producto.codigo = f'DEMO-{producto.pk}'
+        producto.save(update_fields=['codigo'])
+    Variante.objects.update_or_create(producto=producto, principal=True,
+                                      defaults={'precio_centavos': producto.precio_centavos}, create_defaults={
+                                          'nombre': 'Porción habitual', 'precio_centavos': producto.precio_centavos,
+                                      })
+    if receta is not None:
+        producto.receta.all().delete()
+        IngredienteProducto.objects.bulk_create([IngredienteProducto(producto=producto, insumo_id=insumo, cantidad=cantidad)
+                                                  for insumo, cantidad in receta.items()])
+    grupo, _ = GrupoOpciones.objects.get_or_create(empresa=ctx.empresa, nombre='Toppings', defaults={'max_seleccion': 4})
+    if producto.tipo == TipoProducto.PERSONALIZABLE:
+        ProductoGrupo.objects.get_or_create(producto=producto, grupo=grupo)
+    elif tipo_anterior == TipoProducto.PERSONALIZABLE:
+        ProductoGrupo.objects.filter(producto=producto, grupo=grupo).delete()
+    if producto.tipo == TipoProducto.TOPPING:
+        Opcion.objects.update_or_create(grupo=grupo, producto_extra=producto,
+                                         defaults={'nombre': producto.nombre, 'activo': producto.activo})
+    elif tipo_anterior == TipoProducto.TOPPING:
+        Opcion.objects.filter(grupo=grupo, producto_extra=producto).update(activo=False)
+    return JsonResponse(datos_producto(producto))
+
+
+@require_POST
+@transaction.atomic
+def ajustes(request):
+    ctx = contexto(request)
+    if not ctx.puede():
+        return error('Solo Administración puede editar los ajustes.', status=403)
+    try:
+        formulario = FormularioConfiguracion(datos_json(request), instance=configuracion())
+    except ValueError:
+        return error('Revisa los datos de la caja.')
+    if not formulario.is_valid():
+        return error('Completa el nombre y elige un medio de pago válido.')
+    config = formulario.save()
+    empresa = ctx.empresa
+    empresa.nombre_comercial = config.negocio
+    empresa.save(update_fields=['nombre_comercial'])
+    ctx.punto.descripcion = config.terminal
+    ctx.punto.save(update_fields=['descripcion'])
+    return JsonResponse(datos_configuracion(config))
+
+
+def datos_venta(venta):
+    pagos = list(venta.pagos.all())
+    return {
+        'venta': venta.pk, 'folio': f'{venta.pk:06d}', 'total': venta.total_centavos,
+        'pago': 'Combinado' if len(pagos) > 1 else pagos[0].forma.nombre if pagos else venta.get_metodo_pago_display(), 'fecha': timezone.localtime(venta.fecha).isoformat(),
+        'recibido': venta.recibido_centavos, 'cambio': venta.cambio_centavos, 'estado': venta.get_estado_display(),
+        'ride': reverse('ride', args=[venta.token]),
+    }
+
+
+@require_POST
+def cobrar(request):
+    try:
+        datos = datos_json(request)
+        token = UUID(datos['token'])
+        metodo = datos['pago']
+        lineas = obtener_pedido(datos['pedido'])
+        cotizacion = datos.get('total')
+        if not isinstance(metodo, str) or not 1 <= len(metodo) <= 16 or (cotizacion is not None and type(cotizacion) is not int):
+            raise ValueError
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return error('Revisa el pedido y el medio de pago.')
+    try:
+        venta = confirmar_venta(request, token, metodo, lineas, cotizacion, datos)
+    except PermissionError as exc:
+        return error(str(exc), status=403)
+    except ErrorOperacion as exc:
+        return error(str(exc), status=409 if cotizacion is not None else 400)
+    except ValueError as exc:
+        return error(str(exc))
+    return JsonResponse(datos_venta(venta))
+
+
+def datos_borrador(venta):
+    return {'id': venta.pk, 'token': str(venta.token), 'pedido': venta.pedido_borrador}
+
+
+@require_POST
+@transaction.atomic
+def guardar_borrador(request):
+    ctx = contexto(request)
+    if not ctx.puede(Operador.Rol.CAJA):
+        return error('Tu rol no permite guardar pedidos.', status=403)
+    try:
+        datos = datos_json(request)
+        lineas = obtener_pedido(datos['pedido'])
+        venta_id = datos.get('borrador')
+        if venta_id is not None and not identificador_valido(venta_id):
+            raise ValueError
+        calculadas, _ = preparar_lineas(ctx, lineas)
+    except ErrorOperacion as exc:
+        return error(str(exc), status=409)
+    except (KeyError, ValueError):
+        return error('Revisa los productos del borrador.')
+    venta = get_object_or_404(Venta, pk=venta_id, punto=ctx.punto, estado=Venta.Estado.BORRADOR) if venta_id is not None else Venta(
+        token=uuid4(), empresa=ctx.empresa, punto=ctx.punto, metodo_pago=MetodoPago.EFECTIVO, estado=Venta.Estado.BORRADOR,
+    )
+    venta.operador = ctx.operador
+    venta.total_centavos = calcular_importes(calculadas, 0)[0]
+    venta.pedido_borrador = [{'producto': producto, 'variante': variante, 'cantidad': cantidad, 'toppings': toppings, 'opciones': opciones}
+                             for (producto, variante, toppings, opciones), cantidad in lineas.items()]
+    venta.save()
+    return JsonResponse(datos_borrador(venta))
+
+
+@never_cache
+@require_GET
+def historial(request):
+    ctx = contexto(request)
+    ventas = Venta.objects.filter(empresa=ctx.empresa, punto__local=ctx.local).exclude(estado=Venta.Estado.BORRADOR).prefetch_related('pagos__forma').order_by('-fecha', '-pk')
+    hoy = ventas.filter(fecha__date=timezone.localdate(), estado=Venta.Estado.EMITIDA).aggregate(
+        ventas=Count('pk'), total=Sum('total_centavos', default=0),
+    )
+    folio = request.GET.get('folio', '').strip().removeprefix('#')
+    if folio:
+        ventas = ventas.filter(pk=int(folio)) if folio.isascii() and folio.isdecimal() and len(folio) <= 18 else ventas.none()
+    pago = request.GET.get('pago')
+    if pago and len(pago) <= 16:
+        ventas = ventas.filter(pagos__forma__codigo=pago)
+    fecha = request.GET.get('fecha')
+    if fecha:
+        try:
+            ventas = ventas.filter(fecha__date=date.fromisoformat(fecha))
+        except ValueError:
+            return error('Selecciona una fecha válida.')
+    ventas = ventas.annotate(unidades=Sum('detalles__cantidad', default=0))
+    pagina = Paginator(ventas, 12).get_page(request.GET.get('pagina', 1))
+    return JsonResponse({'hoy': hoy, 'ventas': [datos_venta(venta) | {'unidades': venta.unidades} for venta in pagina],
+                         'pagina': pagina.number, 'paginas': pagina.paginator.num_pages, 'registros': pagina.paginator.count})
+
+
+@never_cache
+@require_GET
+def ride(request, token):
+    ctx = contexto(request)
+    venta = get_object_or_404(Venta.objects.select_related('factura'), empresa=ctx.empresa, token=token, factura__isnull=False)
+    comprobante = venta.comprobantes.select_related('punto__local').filter(tipo=ComprobanteElectronico.Tipo.FACTURA).first()
+    nota = venta.comprobantes.select_related('punto__local').filter(tipo=ComprobanteElectronico.Tipo.NOTA).first()
+    if request.GET.get('nota') == '1' and nota:
+        comprobante = nota
+    lineas = [(detalle.cantidad, detalle.nombre, detalle.toppings, dinero(detalle.importe_centavos - detalle.descuento))
+              for detalle in venta.detalles.order_by('id')]
+    return render(request, 'ride.html', {
+        'venta': venta, 'lineas': lineas, 'documento': comprobante, 'nota': nota, 'total': dinero(venta.total_centavos),
+        'subtotal_0': dinero(venta.subtotal_0), 'subtotal_iva': dinero(venta.subtotal_iva), 'iva': dinero(venta.iva),
+        'descuento': dinero(venta.descuento), 'propina': dinero(venta.propina),
+        'pagos': [(pago.forma.nombre, dinero(pago.valor), pago.referencia) for pago in venta.pagos.select_related('forma')],
+        'recibido': dinero(venta.recibido_centavos) if venta.recibido_centavos is not None else None,
+        'cambio': dinero(venta.cambio_centavos) if venta.cambio_centavos is not None else None,
+    })
+
+
+@require_POST
+def imprimir(request, token):
+    factura = get_object_or_404(Factura, venta__token=token, venta__empresa=contexto(request).empresa)
+    Impresion.objects.create(factura=factura)
+    return JsonResponse({'estado': 'simulada'})
