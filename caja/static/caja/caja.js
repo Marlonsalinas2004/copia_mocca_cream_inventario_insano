@@ -19,6 +19,7 @@ const plural = (cantidad, singular, plural) => `${cantidad} ${cantidad === 1 ? s
 const medioActual = () => medios.find(medio => medio.checked).value;
 const claveSesion = app.dataset.contexto === '1-1' ? 'heladeria-pedido-v1' : `heladeria-pedido-${app.dataset.contexto}`;
 const camposComprador = ['nombre', 'tipo', 'identificacion', 'correo', 'direccion', 'telefono'];
+const permisos = new Set(JSON.parse(id('permisos-json').textContent));
 const fotos = {
   vainilla: 'vainilla', chocolate: 'chocolate', fresa: 'fresa', maracuya: 'maracuya',
   'copa mixta': 'copa-mixta', 'copa de chocolate': 'copa-chocolate',
@@ -81,13 +82,49 @@ function toast(mensaje) {
   guardarToast = setTimeout(() => { nodo.hidden = true; }, 4200);
 }
 
+const dialogoAutorizacion = id('autorizacion-modal');
+const formularioAutorizacion = id('autorizacion-form');
+
+// Pide el usuario y la clave o PIN de quien autoriza. Devuelve null si se cancela.
+function pedirAutorizacion(mensaje) {
+  return new Promise(resolver => {
+    let credenciales = null;
+    formularioAutorizacion.reset();
+    id('autorizacion-motivo').textContent = mensaje;
+    const enviar = evento => {
+      evento.preventDefault();
+      credenciales = { usuario: formularioAutorizacion.elements.usuario.value.trim(), clave: formularioAutorizacion.elements.clave.value };
+      dialogoAutorizacion.close();
+    };
+    formularioAutorizacion.addEventListener('submit', enviar);
+    dialogoAutorizacion.addEventListener('close', () => {
+      formularioAutorizacion.removeEventListener('submit', enviar);
+      formularioAutorizacion.reset();
+      resolver(credenciales);
+    }, { once: true });
+    dialogoAutorizacion.showModal();
+    formularioAutorizacion.elements.usuario.focus();
+  });
+}
+for (const clave of ['cerrar-autorizacion', 'cancelar-autorizacion']) id(clave).addEventListener('click', () => dialogoAutorizacion.close());
+
 async function solicitar(url, datos) {
-  const opciones = datos === undefined ? {} : {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': cobro.elements.csrfmiddlewaretoken.value },
+  const opciones = datos === undefined ? { headers: { Accept: 'application/json' } } : {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRFToken': cobro.elements.csrfmiddlewaretoken.value },
     body: JSON.stringify(datos),
   };
   const respuesta = await fetch(url, opciones);
   const resultado = await respuesta.json();
+  if (respuesta.status === 401) {
+    guardarPedido();
+    const destino = resultado.sesion === 'clave' ? app.dataset.clave
+      : `${app.dataset.ingreso}?${new URLSearchParams({ motivo: resultado.sesion || '', siguiente: location.pathname + location.hash })}`;
+    location.assign(destino);
+  }
+  if (respuesta.status === 403 && resultado.autorizacion && datos !== undefined) {
+    const credenciales = await pedirAutorizacion(resultado.error);
+    if (credenciales) return solicitar(url, { ...datos, autorizacion: credenciales });
+  }
   if (!respuesta.ok) {
     const fallo = new Error(resultado.error || 'No se pudo completar la operación.');
     fallo.status = respuesta.status;
@@ -353,17 +390,13 @@ function valoresCobro() {
   const propina = importeCampo(id('venta-propina'));
   const importesValidos = descuento !== null && descuento <= subtotal && propina !== null;
   const total = intento?.total ?? (importesValidos ? subtotal - descuento + propina : subtotal);
-  const mixto = id('pago-combinado').checked;
-  const pagos = mixto ? [...cobro.querySelectorAll('.pago-importe')].map(campo => ({
-    forma: campo.dataset.forma, valor: importeCampo(campo), referencia: id(`ref-${campo.dataset.forma}`)?.value || '',
-  })).filter(pago => pago.valor !== 0) : [{ forma: medioActual(), valor: total, referencia: id('pago-referencia').value }];
-  const diferencia = total - pagos.reduce((suma, pago) => suma + (pago.valor || 0), 0);
-  const mezclaValida = !mixto || (pagos.length >= 2 && pagos.every(pago => pago.valor !== null) && diferencia === 0);
+  // Cada venta se cobra con un solo medio de pago: el negocio no divide pagos.
+  const pagos = [{ forma: medioActual(), valor: total, referencia: id('pago-referencia').value }];
   const efectivo = pagos.find(pago => pago.forma === 'efectivo')?.valor;
   const textoRecibido = id('recibido').value.trim();
   const recibido = efectivo == null ? null : textoRecibido ? centavos(textoRecibido) : efectivo;
   const efectivoValido = efectivo == null || (recibido !== null && recibido >= efectivo);
-  return { total, descuento, propina, importesValidos, mixto, pagos, diferencia, mezclaValida, efectivo, recibido, efectivoValido, textoRecibido };
+  return { total, descuento, propina, importesValidos, pagos, efectivo, recibido, efectivoValido, textoRecibido };
 }
 
 function tipoComprador() {
@@ -375,21 +408,81 @@ function datosComprador() {
   return { modo: 'datos', ...Object.fromEntries(camposComprador.map(campo => [campo, id(`comprador-${campo}`).value])) };
 }
 
+// Autocompletado del comprador: al completar la cédula o el RUC se cargan los datos guardados del cliente.
+const camposFicha = ['nombre', 'correo', 'direccion', 'telefono'];
+const patronesIdentificacion = { '04': /^\d{13}$/, '05': /^\d{10}$/, '06': /^[A-Za-z0-9]{5,20}$/ };
+let clienteBuscado = null;
+let clienteAutocompletado = null;
+let consultaCliente = 0;
+
+function identificacionCompleta() {
+  const valor = id('comprador-identificacion').value.trim();
+  return patronesIdentificacion[id('comprador-tipo').value]?.test(valor) ? valor : '';
+}
+
+function reiniciarBusquedaCliente() {
+  consultaCliente += 1;
+  clienteBuscado = null;
+  clienteAutocompletado = null;
+  id('comprador-estado').textContent = '';
+}
+
+function olvidarClienteCargado() {
+  if (!clienteAutocompletado) return;
+  for (const campo of camposFicha) id(`comprador-${campo}`).value = '';
+  reiniciarBusquedaCliente();
+}
+
+async function buscarCliente(alSalir = false) {
+  const numero = identificacionCompleta();
+  const tipo = id('comprador-tipo').value;
+  if (numero !== clienteAutocompletado) olvidarClienteCargado();
+  // El pasaporte no tiene longitud fija: se busca al salir del campo.
+  if (!numero || numero === clienteBuscado || (tipo === '06' && !alSalir)) return;
+  clienteBuscado = numero;
+  const solicitud = ++consultaCliente;
+  const estado = id('comprador-estado');
+  estado.textContent = 'Buscando cliente…';
+  try {
+    const { cliente } = await solicitar(`${app.dataset.clientes}?${new URLSearchParams({ tipo, identificacion: numero })}`);
+    if (solicitud !== consultaCliente) return;
+    if (cliente) {
+      id('comprador-tipo').value = cliente.tipo;
+      for (const campo of camposFicha) id(`comprador-${campo}`).value = cliente[campo] || '';
+      if (cliente.direccion || cliente.telefono) id('comprador-extra').open = true;
+      clienteAutocompletado = numero;
+      estado.textContent = 'Cliente registrado: datos cargados. Si corriges algo, se actualiza su ficha.';
+    } else {
+      estado.textContent = 'Cliente nuevo: completa sus datos y quedarán guardados para la próxima compra.';
+      id('comprador-nombre').focus();
+    }
+    renderizarPago();
+    guardarPedido();
+  } catch (fallo) {
+    if (solicitud !== consultaCliente) return;
+    clienteBuscado = null;
+    estado.textContent = [400, 429].includes(fallo.status) ? fallo.message : 'No se pudo buscar el cliente. Escribe sus datos.';
+  }
+}
+
+id('comprador-identificacion').addEventListener('input', () => buscarCliente());
+id('comprador-identificacion').addEventListener('change', () => buscarCliente(true));
+id('comprador-tipo').addEventListener('change', () => { olvidarClienteCargado(); clienteBuscado = null; buscarCliente(true); });
+id('comprador-modo').addEventListener('change', reiniciarBusquedaCliente);
+
 function renderizarPago() {
   const cobrado = valoresCobro();
   const bloqueado = Boolean(intento);
-  const { efectivo, recibido, efectivoValido, mezclaValida, importesValidos, diferencia, mixto, textoRecibido, total } = cobrado;
+  const { efectivo, recibido, efectivoValido, importesValidos, textoRecibido, total } = cobrado;
   const campo = id('recibido');
   const stockAgotado = !intento && [...restantesPedido().values()].some(saldo => saldo < 0);
   const cajaCerrada = app.dataset.cajaEstado !== 'abierta';
   const avisoCaja = id('caja-cerrada');
   avisoCaja.hidden = !cajaCerrada;
   avisoCaja.querySelector('span').textContent = app.dataset.cajaEstado === 'pendiente' ? 'Cierra el turno anterior antes de cobrar hoy.' : 'La caja está cerrada.';
-  id('medio-simple').hidden = mixto;
-  id('pagos-mixtos').hidden = !mixto;
-  id('referencia-simple').hidden = mixto || medioActual() === 'efectivo';
+  id('referencia-simple').hidden = medioActual() === 'efectivo';
   id('efectivo').hidden = efectivo == null || !pedido.size;
-  for (const medio of medios) medio.disabled = bloqueado || mixto;
+  for (const medio of medios) medio.disabled = bloqueado;
   for (const entrada of id('pago-opciones').querySelectorAll('input')) entrada.disabled = bloqueado;
   const conDatos = tipoComprador() === 'datos';
   id('comprador-modo').disabled = bloqueado;
@@ -404,7 +497,6 @@ function renderizarPago() {
   const digitos = tipoId === '04' ? 13 : tipoId === '05' ? 10 : 0;
   identificacion.inputMode = digitos ? 'numeric' : 'text';
   identificacion.setCustomValidity(conDatos && digitos && identificacion.value && !new RegExp(`^\\d{${digitos}}$`).test(identificacion.value.trim()) ? `Ingresa ${digitos} dígitos.` : '');
-  id('pagos-faltante').textContent = mezclaValida ? 'Los importes coinciden.' : diferencia > 0 ? `Falta distribuir ${usd(diferencia)}.` : diferencia < 0 ? `Los importes superan el total por ${usd(-diferencia)}.` : 'Ingresa al menos dos medios con importes válidos.';
   campo.disabled = bloqueado;
   id('exacto').disabled = bloqueado;
   campo.setAttribute('aria-invalid', !efectivoValido);
@@ -416,9 +508,9 @@ function renderizarPago() {
   id('total').textContent = usd(total);
   id('ver-orden').querySelector('strong').textContent = usd(total);
   id('stock-pedido-aviso').hidden = !stockAgotado;
-  id('guardar-borrador').hidden = !pedido.size;
+  id('guardar-borrador').hidden = !pedido.size || !permisos.has('venta.borrador');
   id('guardar-borrador').disabled = bloqueado || guardandoBorrador || stockAgotado;
-  botonCobrar.disabled = cobroEnCurso || guardandoBorrador || !pedido.size || stockAgotado || (!intento && (cajaCerrada || !efectivoValido || !mezclaValida || !importesValidos));
+  botonCobrar.disabled = cobroEnCurso || guardandoBorrador || !pedido.size || stockAgotado || (!intento && (cajaCerrada || !efectivoValido || !importesValidos));
   botonCobrar.querySelector('span').textContent = cobroEnCurso ? 'Registrando venta…' : intento ? 'Reintentar el mismo cobro' : 'Cobrar en demo';
 }
 
@@ -479,6 +571,7 @@ function limpiarPedido() {
   pedido.clear();
   borradorActivo = null;
   cobro.reset();
+  reiniciarBusquedaCliente();
   medios.find(medio => medio.value === config.pago_predeterminado).checked = true;
 }
 
@@ -806,7 +899,7 @@ formularioProducto.addEventListener('submit', async evento => {
     id('nuevo-producto').focus({ preventScroll: true });
     toast(actual ? 'Producto actualizado.' : 'Producto creado.');
   } catch (fallo) {
-    aviso(id('producto-estado'), fallo.status === 400 ? fallo.message : 'No se pudo guardar el producto. Intenta de nuevo.', 'error');
+    aviso(id('producto-estado'), [400, 403].includes(fallo.status) ? fallo.message : 'No se pudo guardar el producto. Intenta de nuevo.', 'error');
   } finally {
     guardar.disabled = false;
   }
@@ -830,9 +923,11 @@ function renderizarInventario() {
     const disponible = !stockBajo(insumo);
     estado.append(elemento('span', disponible ? 'En stock' : insumo.existencia ? 'Stock bajo' : 'Agotado', `pill ${disponible ? 'available' : 'low'}`));
     const accion = elemento('td', '', 'table-action');
-    const editar = boton('Ajustar stock', 'secondary', () => abrirInsumo(insumo));
-    editar.setAttribute('aria-label', `Ajustar stock de ${insumo.nombre}`);
-    accion.append(editar);
+    if (permisos.has('inventario.mover') || permisos.has('inventario.ajuste')) {
+      const editar = boton('Ajustar stock', 'secondary', () => abrirInsumo(insumo));
+      editar.setAttribute('aria-label', `Ajustar stock de ${insumo.nombre}`);
+      accion.append(editar);
+    }
     fila.append(nombre, elemento('td', medida(insumo.existencia, insumo.unidad)), elemento('td', medida(insumo.minimo, insumo.unidad)), estado, accion);
     return fila;
   });
@@ -922,7 +1017,7 @@ insumoForm.addEventListener('submit', async evento => {
     toast(existente ? 'Inventario actualizado.' : 'Insumo creado.');
     cargarInventario();
   } catch (fallo) {
-    aviso(id('insumo-estado'), fallo.status === 400 ? fallo.message : 'No se pudo guardar el inventario. Intenta de nuevo.', 'error');
+    aviso(id('insumo-estado'), [400, 403].includes(fallo.status) ? fallo.message : 'No se pudo guardar el inventario. Intenta de nuevo.', 'error');
   } finally {
     guardar.disabled = false;
   }
@@ -967,7 +1062,7 @@ async function cargarHistorial(pagina = 1) {
     id('siguiente').disabled = paginaActual >= resultado.paginas;
   } catch (fallo) {
     if (solicitud !== consulta) return;
-    id('tabla-ventas').replaceChildren(filaMensaje(7, fallo.status === 400 ? fallo.message : 'No se pudo cargar el historial. Vuelve a filtrar.'));
+    id('tabla-ventas').replaceChildren(filaMensaje(7, [400, 403].includes(fallo.status) ? fallo.message : 'No se pudo cargar el historial. Vuelve a filtrar.'));
   }
 }
 
@@ -985,7 +1080,8 @@ formularioAjustes.addEventListener('submit', async evento => {
   try {
     Object.assign(config, await solicitar(app.dataset.ajustes, {
       negocio: campos.negocio.value, terminal: campos.terminal.value, pago_predeterminado: campos.pago_predeterminado.value,
-      impresion_automatica: campos.impresion_automatica.checked,
+      impresion_automatica: campos.impresion_automatica.checked, descuento_maximo: campos.descuento_maximo.valueAsNumber,
+      aviso_privacidad: campos.aviso_privacidad.value,
     }));
     campos.negocio.value = config.negocio;
     campos.terminal.value = config.terminal;
@@ -998,24 +1094,25 @@ formularioAjustes.addEventListener('submit', async evento => {
     renderizarPago();
     aviso(id('ajustes-estado'), 'Ajustes guardados.');
   } catch (fallo) {
-    aviso(id('ajustes-estado'), fallo.status === 400 ? fallo.message : 'No se pudieron guardar los ajustes. Intenta de nuevo.', 'error');
+    aviso(id('ajustes-estado'), [400, 403].includes(fallo.status) ? fallo.message : 'No se pudieron guardar los ajustes. Intenta de nuevo.', 'error');
   } finally {
     guardar.disabled = false;
   }
 });
 
 const titulos = { venta: 'Punto de venta', productos: 'Productos', inventario: 'Inventario', historial: 'Historial', ajustes: 'Ajustes' };
+// Solo se puede abrir un módulo si el menú lo muestra, y el menú se arma según los permisos del rol.
+const modulosPermitidos = [...document.querySelectorAll('[data-module]')].map(enlace => enlace.dataset.module);
 function navegar() {
   const hash = location.hash.slice(1);
-  const modulo = Object.hasOwn(titulos, hash) ? hash : 'venta';
+  const modulo = modulosPermitidos.includes(hash) ? hash : modulosPermitidos[0];
   if (modulo !== 'venta' && panelOrden.open) panelOrden.close();
   for (const enlace of document.querySelectorAll('[data-module]')) {
-    const actual = enlace.dataset.module === modulo;
-    if (actual) enlace.setAttribute('aria-current', 'page');
+    if (enlace.dataset.module === modulo) enlace.setAttribute('aria-current', 'page');
     else enlace.removeAttribute('aria-current');
-    id(`module-${enlace.dataset.module}`).hidden = !actual;
   }
-  id('titulo-modulo').textContent = titulos[modulo];
+  for (const nombre of Object.keys(titulos)) id(`module-${nombre}`).hidden = nombre !== modulo;
+  id('titulo-modulo').textContent = titulos[modulo] || 'Sin módulos disponibles';
   if (modulo === 'historial') cargarHistorial();
   if (modulo === 'inventario') cargarInventario();
 }

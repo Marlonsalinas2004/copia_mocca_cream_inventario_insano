@@ -11,6 +11,7 @@ from .models import (
     Cliente, ComprobanteElectronico, FormaPago, MetodoPago, MovimientoCaja, Operador,
     Pago, PuntoEmision, SesionCaja, TipoIdentificacion,
 )
+from .permisos import tiene
 
 
 class ErrorOperacion(ValueError):
@@ -21,6 +22,7 @@ class ErrorOperacion(ValueError):
 class Contexto:
     punto: PuntoEmision
     operador: Operador
+    ip: str | None = None
 
     @property
     def local(self):
@@ -30,21 +32,16 @@ class Contexto:
     def empresa(self):
         return self.punto.local.empresa
 
-    def puede(self, *roles):
-        return self.operador.rol in (Operador.Rol.ADMIN, *roles)
+    def puede(self, permiso):
+        return tiene(self.operador, permiso)
 
 
 def contexto(request):
-    puntos = PuntoEmision.objects.filter(activo=True, local__activo=True).select_related('local__empresa')
-    operador = Operador.objects.filter(pk=request.session.get('operador_demo', 1), activo=True).first()
-    if operador is not None:
-        puntos = puntos.filter(local__empresa_id=operador.empresa_id)
-        if operador.local_id:
-            puntos = puntos.filter(local_id=operador.local_id)
-    punto = puntos.filter(pk=request.session.get('punto_demo', 1)).first() or puntos.order_by('pk').first()
-    if punto is None or operador is None:
-        raise ErrorOperacion('La sesión de demostración necesita un operador y un punto de emisión activos.')
-    return Contexto(punto, operador)
+    """Contexto del operador que inició sesión. El middleware SesionOperador lo carga en cada petición."""
+    ctx = getattr(request, 'ctx', None)
+    if ctx is None:
+        raise ErrorOperacion('Inicia sesión para continuar.')
+    return ctx
 
 
 def redondear(valor):
@@ -108,16 +105,35 @@ def guardar_cliente(empresa, datos):
     datos = dict(datos)
     tipo = datos.pop('tipo')
     identificacion = datos.pop('identificacion')
-    cliente, _ = Cliente.objects.update_or_create(empresa=empresa, identificacion=identificacion,
-                                                defaults=datos | {'tipo_identificacion': tipo})
-    return cliente, datos | {'tipo': tipo.codigo_sri, 'identificacion': identificacion}
+    cliente = Cliente.objects.filter(empresa=empresa, identificacion=identificacion).first()
+    if cliente is None:
+        cliente = Cliente.objects.create(empresa=empresa, identificacion=identificacion, tipo_identificacion=tipo, **datos)
+    else:
+        # La ficha se actualiza con lo que se escribió; un campo opcional vacío conserva el dato ya guardado.
+        cliente.tipo_identificacion = tipo
+        for campo, valor in datos.items():
+            if valor or campo == 'nombre':
+                setattr(cliente, campo, valor)
+        cliente.save()
+    ficha = {campo: getattr(cliente, campo) for campo in ('nombre', 'direccion', 'correo', 'telefono')}
+    return cliente, ficha | {'tipo': tipo.codigo_sri, 'identificacion': identificacion}
+
+
+PATRONES_IDENTIFICACION = {'04': r'[0-9]{13}', '05': r'[0-9]{10}', '06': r'[A-Za-z0-9]{5,20}'}
+
+
+def datos_cliente(cliente):
+    return {'tipo': cliente.tipo_identificacion.codigo_sri, 'nombre': cliente.nombre, 'correo': cliente.correo,
+            'direccion': cliente.direccion, 'telefono': cliente.telefono}
 
 
 def validar_pagos(datos, metodo, total, recibido):
     if datos is None:
         datos = [{'forma': metodo, 'valor': total}]
-    if not isinstance(datos, list) or not 1 <= len(datos) <= 12:
-        raise ErrorOperacion('Completa los medios de pago de la orden.')
+    if not isinstance(datos, list) or not datos:
+        raise ErrorOperacion('Completa el medio de pago de la orden.')
+    if len(datos) > 1:
+        raise ErrorOperacion('Cada venta se cobra con un solo medio de pago.')
     formas = {forma.codigo: forma for forma in FormaPago.objects.filter(activa=True)}
     pagos = []
     usadas = set()

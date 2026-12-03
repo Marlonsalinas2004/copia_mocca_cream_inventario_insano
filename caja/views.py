@@ -1,3 +1,5 @@
+import re
+import time
 from datetime import date
 from decimal import Decimal
 from uuid import UUID, uuid4
@@ -15,12 +17,14 @@ from django.views.decorators.http import require_GET, require_POST, require_http
 
 from .inventario import existencias
 from .models import (
-    Categoria, ComprobanteElectronico, Configuracion, Factura, FormaPago, GrupoOpciones, Impresion,
-    IngredienteProducto, Insumo, MetodoPago, Opcion, Operador, Producto, ProductoGrupo, TarifaIVA,
+    Categoria, Cliente, ComprobanteElectronico, Configuracion, Factura, FormaPago, GrupoOpciones, Impresion,
+    IngredienteProducto, Insumo, MetodoPago, Opcion, Producto, ProductoGrupo, TarifaIVA,
     TipoIdentificacion, TipoProducto, UnidadMedida, Variante, Venta,
 )
-from .operaciones import ErrorOperacion, contexto, dinero, estado_caja
-from .peticiones import datos_json, error
+from .operaciones import PATRONES_IDENTIFICACION, ErrorOperacion, contexto, datos_cliente, dinero, estado_caja
+from .peticiones import datos_json, error, error_permiso
+from .permisos import (SECCIONES_GESTION, AutorizacionInvalida, SinPermiso, auditar, permisos_de, requiere, resolver_autorizante,
+                       ventas_visibles)
 from .ventas import calcular_importes, confirmar_venta, identificador_valido, obtener_pedido, preparar_lineas
 
 
@@ -38,11 +42,13 @@ class FormularioProducto(forms.Form):
 class FormularioConfiguracion(forms.ModelForm):
     class Meta:
         model = Configuracion
-        fields = ['negocio', 'terminal', 'pago_predeterminado', 'impresion_automatica']
+        fields = ['negocio', 'terminal', 'pago_predeterminado', 'impresion_automatica', 'descuento_maximo', 'aviso_privacidad']
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['pago_predeterminado'] = forms.ChoiceField(choices=medios_activos())
+        self.fields['descuento_maximo'] = forms.IntegerField(min_value=0, max_value=100)
+        self.fields['aviso_privacidad'] = forms.CharField(max_length=600, required=False)
 
 
 def medios_activos():
@@ -96,6 +102,7 @@ def catalogo(ctx):
 
 @never_cache
 @require_GET
+@requiere('venta.cobrar', 'inventario.ver', 'productos.editar', 'ajustes.editar', 'ventas.ver_punto', 'ventas.ver_local')
 def caja(request):
     ctx = contexto(request)
     config = configuracion()
@@ -105,7 +112,7 @@ def caja(request):
     if config.pago_predeterminado not in dict(metodos):
         config.pago_predeterminado = metodos[0][0]
     borrador = request.GET.get('borrador', '')
-    borrador = get_object_or_404(Venta, pk=borrador, punto=ctx.punto, estado=Venta.Estado.BORRADOR) if borrador.isdecimal() else None
+    borrador = get_object_or_404(Venta, pk=borrador, punto=ctx.punto, estado=Venta.Estado.BORRADOR) if borrador.isdecimal() and ctx.puede('venta.borrador') else None
     estado = estado_caja(ctx.punto)
     return render(request, 'caja.html', {
         'productos': catalogo(ctx), 'insumos': existencias(ctx), 'metodos': metodos,
@@ -113,6 +120,8 @@ def caja(request):
         'tipos_id': TipoIdentificacion.objects.exclude(codigo_sri='07'), 'tarifas': TarifaIVA.objects.all(),
         'contexto': ctx, 'caja_abierta': estado == 'abierta', 'estado_caja': estado,
         'config': config, 'config_json': datos_configuracion(config), 'borrador': datos_borrador(borrador) if borrador else None,
+        'permisos_lista': sorted(permisos_de(ctx.operador)),
+        'acceso_gestion': any(ctx.puede(permiso) for _, _, permiso in SECCIONES_GESTION),
     })
 
 
@@ -154,7 +163,8 @@ def obtener_receta(ctx, receta):
 
 @transaction.atomic
 def guardar_producto(request, ctx, producto):
-    if not ctx.puede():
+    if not ctx.puede('productos.editar'):
+        auditar('permiso.denegado', f'{request.method} {request.path}', ctx, permiso='productos.editar')
         return error('Solo Administración puede editar productos.', status=403)
     try:
         entrada = datos_json(request)
@@ -175,6 +185,8 @@ def guardar_producto(request, ctx, producto):
         return error('Ya existe un producto con ese código.')
     familia, _ = Categoria.objects.get_or_create(empresa=ctx.empresa, nombre=datos['categoria'])
     tipo_anterior = producto.tipo
+    precio_anterior = producto.precio_centavos if producto.pk else None
+    activo_anterior = producto.activo if producto.pk else None
     producto.nombre = datos['nombre']
     producto.categoria = familia.nombre
     producto.familia = familia
@@ -209,17 +221,28 @@ def guardar_producto(request, ctx, producto):
                                          defaults={'nombre': producto.nombre, 'activo': producto.activo})
     elif tipo_anterior == TipoProducto.TOPPING:
         Opcion.objects.filter(grupo=grupo, producto_extra=producto).update(activo=False)
+    if precio_anterior is None:
+        auditar('producto.crear', f'Producto {producto.nombre} creado a {dinero(producto.precio_centavos)} USD.', ctx,
+                producto=producto.pk, precio=producto.precio_centavos)
+    else:
+        if precio_anterior != producto.precio_centavos:
+            auditar('producto.precio', f'Precio de {producto.nombre}: {dinero(precio_anterior)} → {dinero(producto.precio_centavos)} USD.',
+                    ctx, producto=producto.pk, anterior=precio_anterior, nuevo=producto.precio_centavos)
+        auditar('producto.editar', f'Producto {producto.nombre} actualizado.', ctx, producto=producto.pk,
+                activo_anterior=activo_anterior, activo=producto.activo, receta=receta is not None)
     return JsonResponse(datos_producto(producto))
 
 
 @require_POST
+@requiere('ajustes.editar')
 @transaction.atomic
 def ajustes(request):
     ctx = contexto(request)
-    if not ctx.puede():
-        return error('Solo Administración puede editar los ajustes.', status=403)
     try:
-        formulario = FormularioConfiguracion(datos_json(request), instance=configuracion())
+        actual = configuracion()
+        entrada = datos_json(request)
+        entrada.setdefault('aviso_privacidad', actual.aviso_privacidad)
+        formulario = FormularioConfiguracion(entrada, instance=actual)
     except ValueError:
         return error('Revisa los datos de la caja.')
     if not formulario.is_valid():
@@ -230,6 +253,7 @@ def ajustes(request):
     empresa.save(update_fields=['nombre_comercial'])
     ctx.punto.descripcion = config.terminal
     ctx.punto.save(update_fields=['descripcion'])
+    auditar('ajustes.guardar', 'Ajustes de la caja actualizados.', ctx, **datos_configuracion(config))
     return JsonResponse(datos_configuracion(config))
 
 
@@ -244,6 +268,7 @@ def datos_venta(venta):
 
 
 @require_POST
+@requiere('venta.cobrar')
 def cobrar(request):
     try:
         datos = datos_json(request)
@@ -256,9 +281,10 @@ def cobrar(request):
     except (KeyError, TypeError, ValueError, AttributeError):
         return error('Revisa el pedido y el medio de pago.')
     try:
-        venta = confirmar_venta(request, token, metodo, lineas, cotizacion, datos)
-    except PermissionError as exc:
-        return error(str(exc), status=403)
+        autorizante = resolver_autorizante(contexto(request), datos)
+        venta = confirmar_venta(request, token, metodo, lineas, cotizacion, datos, autorizante)
+    except (SinPermiso, AutorizacionInvalida) as exc:
+        return error_permiso(exc)
     except ErrorOperacion as exc:
         return error(str(exc), status=409 if cotizacion is not None else 400)
     except ValueError as exc:
@@ -266,16 +292,43 @@ def cobrar(request):
     return JsonResponse(datos_venta(venta))
 
 
+MAX_CONSULTAS_CLIENTE = 30
+VENTANA_CONSULTAS = 300
+
+
+@never_cache
+@require_GET
+@requiere('venta.cobrar')
+def buscar_cliente(request):
+    """Busca un cliente por su número exacto para autocompletar sus datos al facturar."""
+    ctx = contexto(request)
+    tipo = request.GET.get('tipo', '')
+    identificacion = request.GET.get('identificacion', '').strip()
+    patron = PATRONES_IDENTIFICACION.get(tipo)
+    if not patron or not re.fullmatch(patron, identificacion) or identificacion == '9999999999999':
+        return error('Ingresa una identificación completa y válida.')
+    ahora = int(time.time())
+    recientes = [marca for marca in request.session.get('consultas_cliente', []) if ahora - marca < VENTANA_CONSULTAS]
+    if len(recientes) >= MAX_CONSULTAS_CLIENTE:
+        auditar('cliente.limite', 'Se alcanzó el límite de consultas de clientes.', ctx)
+        return error('Demasiadas consultas seguidas. Espera unos minutos o escribe los datos a mano.', status=429)
+    request.session['consultas_cliente'] = recientes + [ahora]
+    cliente = Cliente.objects.filter(empresa=ctx.empresa, identificacion=identificacion).select_related('tipo_identificacion').first()
+    if cliente is None:
+        return JsonResponse({'cliente': None})
+    auditar('cliente.consulta', f'Datos del cliente #{cliente.pk} cargados en la venta.', ctx, cliente=cliente.pk)
+    return JsonResponse({'cliente': datos_cliente(cliente)})
+
+
 def datos_borrador(venta):
     return {'id': venta.pk, 'token': str(venta.token), 'pedido': venta.pedido_borrador}
 
 
 @require_POST
+@requiere('venta.borrador')
 @transaction.atomic
 def guardar_borrador(request):
     ctx = contexto(request)
-    if not ctx.puede(Operador.Rol.CAJA):
-        return error('Tu rol no permite guardar pedidos.', status=403)
     try:
         datos = datos_json(request)
         lineas = obtener_pedido(datos['pedido'])
@@ -300,9 +353,10 @@ def guardar_borrador(request):
 
 @never_cache
 @require_GET
+@requiere('ventas.ver_punto', 'ventas.ver_local')
 def historial(request):
     ctx = contexto(request)
-    ventas = Venta.objects.filter(empresa=ctx.empresa, punto__local=ctx.local).exclude(estado=Venta.Estado.BORRADOR).prefetch_related('pagos__forma').order_by('-fecha', '-pk')
+    ventas = ventas_visibles(ctx).exclude(estado=Venta.Estado.BORRADOR).prefetch_related('pagos__forma').order_by('-fecha', '-pk')
     hoy = ventas.filter(fecha__date=timezone.localdate(), estado=Venta.Estado.EMITIDA).aggregate(
         ventas=Count('pk'), total=Sum('total_centavos', default=0),
     )
@@ -326,9 +380,10 @@ def historial(request):
 
 @never_cache
 @require_GET
+@requiere('ventas.ver_punto', 'ventas.ver_local')
 def ride(request, token):
     ctx = contexto(request)
-    venta = get_object_or_404(Venta.objects.select_related('factura'), empresa=ctx.empresa, token=token, factura__isnull=False)
+    venta = get_object_or_404(ventas_visibles(ctx).select_related('factura'), token=token, factura__isnull=False)
     comprobante = venta.comprobantes.select_related('punto__local').filter(tipo=ComprobanteElectronico.Tipo.FACTURA).first()
     nota = venta.comprobantes.select_related('punto__local').filter(tipo=ComprobanteElectronico.Tipo.NOTA).first()
     if request.GET.get('nota') == '1' and nota:
@@ -339,6 +394,8 @@ def ride(request, token):
         'venta': venta, 'lineas': lineas, 'documento': comprobante, 'nota': nota, 'total': dinero(venta.total_centavos),
         'subtotal_0': dinero(venta.subtotal_0), 'subtotal_iva': dinero(venta.subtotal_iva), 'iva': dinero(venta.iva),
         'descuento': dinero(venta.descuento), 'propina': dinero(venta.propina),
+        'aviso_privacidad': venta.factura.aviso_privacidad or (configuracion().aviso_privacidad
+                                                               if venta.comprador.get('tipo') not in (None, '07') else ''),
         'pagos': [(pago.forma.nombre, dinero(pago.valor), pago.referencia) for pago in venta.pagos.select_related('forma')],
         'recibido': dinero(venta.recibido_centavos) if venta.recibido_centavos is not None else None,
         'cambio': dinero(venta.cambio_centavos) if venta.cambio_centavos is not None else None,
@@ -346,7 +403,8 @@ def ride(request, token):
 
 
 @require_POST
+@requiere('ventas.ver_punto', 'ventas.ver_local')
 def imprimir(request, token):
-    factura = get_object_or_404(Factura, venta__token=token, venta__empresa=contexto(request).empresa)
+    factura = get_object_or_404(Factura, venta__in=ventas_visibles(contexto(request)), venta__token=token)
     Impresion.objects.create(factura=factura)
     return JsonResponse({'estado': 'simulada'})

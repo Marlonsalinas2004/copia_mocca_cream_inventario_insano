@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -6,11 +7,20 @@ SECRET_KEY = os.environ.get('HELADERIA_SECRET_KEY', 'clave-local-solo-para-demos
 DEBUG = True
 ALLOWED_HOSTS = os.environ.get('HELADERIA_HOSTS', 'localhost,127.0.0.1').split(',')
 ROOT_URLCONF = 'caja.urls'
-INSTALLED_APPS = ['django.contrib.staticfiles', 'caja']
+INSTALLED_APPS = ['django.contrib.sessions', 'django.contrib.staticfiles', 'caja']
 MIDDLEWARE = ['django.middleware.security.SecurityMiddleware', 'django.contrib.sessions.middleware.SessionMiddleware',
-              'django.middleware.csrf.CsrfViewMiddleware']
-SESSION_ENGINE = 'django.contrib.sessions.backends.signed_cookies'
-TEMPLATES = [{'BACKEND': 'django.template.backends.django.DjangoTemplates', 'APP_DIRS': True}]
+              'django.middleware.csrf.CsrfViewMiddleware', 'django.middleware.clickjacking.XFrameOptionsMiddleware',
+              'caja.middleware.SesionOperador']
+# Sesiones en la base de datos: se pueden revocar al salir, al cambiar la clave o al desactivar un operador.
+SESSION_ENGINE = 'django.contrib.sessions.backends.db'
+SESSION_COOKIE_AGE = 12 * 60 * 60
+SESSION_EXPIRE_AT_BROWSER_CLOSE = True
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = 'Lax'
+# Minutos sin actividad antes de cerrar la sesión del operador. 0 (predeterminado) = sin límite por inactividad.
+HELADERIA_INACTIVIDAD_MINUTOS = int(os.environ.get('HELADERIA_INACTIVIDAD_MINUTOS', '0'))
+TEMPLATES = [{'BACKEND': 'django.template.backends.django.DjangoTemplates', 'APP_DIRS': True,
+              'OPTIONS': {'context_processors': ['caja.permisos.contexto_plantillas']}}]
 DATABASES = {'default': {
     'ENGINE': 'django.db.backends.sqlite3',
     'NAME': os.environ.get('HELADERIA_DB', BASE_DIR / 'db.sqlite3'),
@@ -21,3 +31,7 @@ STATIC_URL = '/static/'
 LANGUAGE_CODE = 'es-ec'
 TIME_ZONE = 'America/Guayaquil'
 USE_TZ = True
+
+if 'test' in sys.argv[1:2]:
+    # Solo en las pruebas: un hash rápido para no esperar el cálculo de PBKDF2 en cada ingreso.
+    PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']

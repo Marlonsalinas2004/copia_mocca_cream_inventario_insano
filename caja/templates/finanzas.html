@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="{% static 'caja/caja.css' %}?v=moccacream-crema">
   <link rel="stylesheet" href="{% static 'caja/finanzas.css' %}?v=moccacream">
   <link rel="stylesheet" href="{% static 'caja/tablet.css' %}?v=moccacream-crema">
+  <link rel="stylesheet" href="{% static 'caja/acceso.css' %}?v=permisos-1">
   <meta name="theme-color" content="#47291f">
   <link rel="icon" type="image/png" href="{% static 'caja/moccacream-icon.png' %}">
 </head>
@@ -22,15 +23,12 @@
     {% endif %}
     <div><h1>Finanzas</h1><p class="muted">{{ ctx.empresa }} · {{ ctx.local.nombre }}</p></div>
   </div>
-  <div class="top-meta"><span class="demo-badge"><i></i> Modo demo</span><a class="secondary" href="{% url 'caja' %}">Punto de venta</a></div>
+  <div class="top-meta"><span class="demo-badge"><i></i> Modo demo</span><a class="secondary" href="{% url 'caja' %}">Punto de venta</a>{% include '_sesion.html' %}</div>
 </header>
 <main class="gestion finanzas">
-  {% if restringido %}
-  <p class="notice error">Esta área está disponible para Caja o Administración.</p>
-  {% else %}
   <nav class="fin-navegacion" aria-label="Áreas de Finanzas">
-    <a href="{% url 'finanzas' %}" {% if vista == 'caja' %}aria-current="page"{% endif %}><svg aria-hidden="true"><use href="#i-efectivo"/></svg>Caja diaria</a>
-    <a href="{% url 'finanzas' %}?vista=reportes" {% if vista == 'reportes' %}aria-current="page"{% endif %}><svg aria-hidden="true"><use href="#i-finanzas"/></svg>Reportes de ventas</a>
+    {% if 'caja.turno' in permisos %}<a href="{% url 'finanzas' %}" {% if vista == 'caja' %}aria-current="page"{% endif %}><svg aria-hidden="true"><use href="#i-efectivo"/></svg>Caja diaria</a>{% endif %}
+    {% if 'reportes.ver' in permisos %}<a href="{% url 'finanzas' %}?vista=reportes" {% if vista == 'reportes' %}aria-current="page"{% endif %}><svg aria-hidden="true"><use href="#i-finanzas"/></svg>Reportes de ventas</a>{% endif %}
   </nav>
   {% if mensaje %}<p class="notice" role="status">{{ mensaje }}</p>{% endif %}
   {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
@@ -62,7 +60,9 @@
         <form action="{% url 'finanzas' %}" method="post" class="gestion-form caja-form fin-form">
           {% csrf_token %}<input type="hidden" name="accion" value="movimiento"><input type="hidden" name="sesion" value="{{ turno.pk }}"><input type="hidden" name="fecha_operativa" value="{{ fecha|date:'Y-m-d' }}">
           <div class="form-grid"><label>Tipo<select name="tipo"><option value="ingreso">Ingreso</option><option value="retiro">Retiro</option><option value="gasto">Gasto</option></select></label><label>Monto (USD)<input name="monto" type="number" min="0.01" max="1000000" step="0.01" required></label></div>
-          <label>Motivo<input name="motivo" maxlength="200" required></label><div><button class="secondary" type="submit">Registrar movimiento</button></div>
+          <label>Motivo<input name="motivo" maxlength="200" required></label>
+          {% if 'caja.salida' not in permisos %}{% include '_autorizacion.html' with texto='Los retiros y gastos requieren la autorización de Supervisión. Para un ingreso, deja estos campos vacíos.' %}{% endif %}
+          <div><button class="secondary" type="submit">Registrar movimiento</button></div>
         </form>
       </article>
       {% endif %}
@@ -70,6 +70,7 @@
         <form action="{% url 'finanzas' %}" method="post" class="gestion-form caja-form fin-form">
           {% csrf_token %}<input type="hidden" name="sesion" value="{{ turno.pk }}"><input type="hidden" name="fecha_operativa" value="{{ fecha|date:'Y-m-d' }}">
           <label>Efectivo contado (USD)<input name="monto" type="number" min="0" max="1000000" step="0.01" inputmode="decimal" required></label>
+          {% if 'caja.diferencia' not in permisos or 'caja.cierre_dia' not in permisos %}{% include '_autorizacion.html' with texto='Supervisión debe autorizar el cierre diario y cualquier cierre de turno con diferencia de caja.' %}{% endif %}
           <div class="form-actions"><button class="primary" name="accion" value="cerrar_dia">Cerrar caja del día</button>{% if not turno_anterior %}<button class="secondary" name="accion" value="cerrar">Cerrar solo el turno</button>{% endif %}</div>
         </form>
       </article>
@@ -81,7 +82,7 @@
         </form>
       </article>{% endif %}
       {% if balance.turnos and not cierre %}<article class="surface gestion-box"><div><h2>Consolidar jornada</h2><p class="muted">El cierre reúne los conteos de todos los turnos de esta fecha.</p></div>
-        <form action="{% url 'finanzas' %}" method="post">{% csrf_token %}<input type="hidden" name="accion" value="cerrar_dia"><input type="hidden" name="fecha_operativa" value="{{ fecha|date:'Y-m-d' }}"><button class="primary" type="submit">Registrar cierre diario</button></form>
+        <form action="{% url 'finanzas' %}" method="post" class="gestion-form caja-form fin-form">{% csrf_token %}<input type="hidden" name="accion" value="cerrar_dia"><input type="hidden" name="fecha_operativa" value="{{ fecha|date:'Y-m-d' }}">{% if 'caja.cierre_dia' not in permisos %}{% include '_autorizacion.html' with texto='El cierre diario requiere la autorización de Supervisión.' %}{% endif %}<div><button class="primary" type="submit">Registrar cierre diario</button></div></form>
       </article>{% endif %}
     {% endif %}
   </section>
@@ -140,7 +141,6 @@
     {% for fila in filas %}<tr><th scope="row">{% if periodo == 'anual' %}{{ fila.dia|date:'F Y' }}{% else %}{{ fila.dia|date:'d/m/Y' }}{% endif %}</th><td>{{ fila.ventas }}</td><td>{{ fila.cobrado|usd }}</td><td>{{ fila.devuelto|usd }}</td><td>{{ fila.neto|usd }}</td></tr>{% endfor %}
   </tbody><tfoot><tr><th scope="row">Total</th><td>{{ totales.ventas }}</td><td>{{ totales.cobrado|usd }}</td><td>{{ totales.devuelto|usd }}</td><td>{{ neto|usd }}</td></tr></tfoot></table></div></section>
   <p class="muted">Los cobros se agrupan por fecha de venta y las devoluciones por fecha de la nota de crédito. Hora de Ecuador continental.</p>
-  {% endif %}
   {% endif %}
 </main>
 <script defer src="{% static 'caja/tablet.js' %}"></script>

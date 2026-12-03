@@ -15,6 +15,8 @@ python -m venv .venv
 
 Abre [la caja local](http://127.0.0.1:8000/). Las migraciones incluyen helados, batidos, bebidas calientes, toppings y existencias de ejemplo.
 
+**Primer ingreso.** La primera vez, la pantalla de ingreso pide definir la clave del administrador `demo` (y un PIN opcional). Desde ese momento nadie entra sin clave o PIN. Si pierdes el acceso de Administración, ejecuta `.\.venv\Scripts\python.exe manage.py restablecer_clave demo` en el servidor.
+
 ## Usar la demo en la tablet
 
 Conecta la computadora y la tablet a la misma red Wi-Fi privada. En Windows, `ipconfig` muestra la **dirección IPv4** del adaptador que usa esa red. Sustituye `192.168.1.23` por esa dirección y ejecuta el comando desde la carpeta del proyecto:
@@ -34,7 +36,7 @@ En vertical, **Ver orden** abre el pedido sin salir del catálogo. En horizontal
 - **Inventario.** Consulta cantidades por local en gramos, mililitros o unidades. Usa **Nuevo insumo** para cargar existencias iniciales y **Ajustar stock** para registrar una reposición, un conteo, una merma o un cambio de mínimo. El filtro **Solo stock bajo** muestra también los insumos agotados.
 - **Historial.** Consulta los totales del día, busca por folio o filtra por fecha y medio de pago. Abre el comprobante desde una venta registrada.
 - **Finanzas.** Abre la caja con un fondo inicial y registra ingresos, retiros o gastos. Si habrá otro turno en la misma fecha, usa **Cerrar solo el turno**. Al terminar el día, **Cerrar caja del día** guarda el efectivo esperado, el contado y la diferencia. Si queda un turno abierto de ayer, ciérralo antes de abrir caja y cobrar en la jornada de hoy.
-- **Ajustes.** Cambia el nombre del negocio y de la caja, el medio de pago inicial y el registro automático de impresión simulada. Los nuevos comprobantes guardan una copia de los nombres vigentes al cobrar.
+- **Ajustes.** Cambia el nombre del negocio y de la caja, el medio de pago inicial, el registro automático de impresión simulada y el descuento máximo que se puede aplicar sin autorización. Los nuevos comprobantes guardan una copia de los nombres vigentes al cobrar.
 
 La orden se conserva al recargar la pestaña. Si se corta la conexión durante el cobro, usa **Reintentar el mismo cobro** para confirmar la operación con el mismo identificador.
 
@@ -42,11 +44,43 @@ Cada venta confirmada descuenta los ingredientes de las recetas, incluidos los t
 
 **Imprimir copia** registra el intento y abre el diálogo de impresión del navegador con un formato apto para papel térmico de 80 mm.
 
+## Acceso y permisos
+
+Cada persona ingresa con su usuario y su clave o PIN. **Cambiar operador** deja el punto de emisión elegido para que la siguiente persona entre con su PIN. La sesión no se cierra por inactividad; si quieres un límite, define los minutos en la variable `HELADERIA_INACTIVIDAD_MINUTOS`. Tras 5 intentos fallidos, el usuario queda bloqueado 5 minutos.
+
+| Rol | Puede |
+| --- | --- |
+| Administración | Todo, incluidos productos y precios, ajustes, organización, catálogos, costos de compra y la bitácora de auditoría. |
+| Supervisión | Vender, consultar las ventas de todo el local, reportes, turnos y cierres, comprobantes y anulaciones, inventario y compras. Autoriza las acciones sensibles de Caja y Bodega. |
+| Caja | Vender, guardar borradores, ver las ventas y comprobantes de su punto de emisión, abrir y cerrar turnos y gestionar la preparación de pedidos. |
+| Bodega | Consultar el inventario, crear insumos, registrar reposiciones, compras y proveedores. No ve ventas ni costos de compra. |
+
+Algunas acciones requieren que otra persona con permiso, normalmente de Supervisión, escriba en ese momento su usuario y su clave o PIN:
+
+- un descuento mayor al límite de **Ajustes** (10 % por defecto);
+- retiros y gastos de efectivo, cierres de turno con diferencia y el cierre diario;
+- mermas y ajustes de inventario por conteo;
+- la anulación de una factura. Quien registró la venta nunca puede autorizar su propia anulación.
+
+**Gestión → Auditoría** muestra quién hizo cada acción, cuándo, desde qué punto e IP, y quién la autorizó: ingresos y fallos de acceso, permisos denegados, cambios de precio, descuentos, anulaciones, movimientos de caja e inventario, compras y cambios de operadores. La aplicación no permite editar ni borrar esos registros.
+
+En **Gestión → Organización → Operadores**, la clave o el PIN que asigna Administración son temporales: el operador debe cambiarlos al ingresar. Cambiar el rol, el local, la clave o desactivar a un operador cierra sus sesiones abiertas. Los operadores se desactivan en lugar de borrarse para conservar su historial, y nadie puede cambiar su propio rol. La migración crea los usuarios de ejemplo `supervisor`, `cajero` y `bodega` sin clave; asígnales una para probar cada rol.
+
+Los permisos de cada rol están en `caja/permisos.py` (`PERMISOS_POR_ROL`). `caja/test_permisos.py` comprueba cada rol contra cada pantalla.
+
+## Clientes y privacidad
+
+Al cobrar **Con datos del cliente**, la cédula, el RUC o el pasaporte identifican al cliente: si ya compró antes, sus datos se completan solos; si es nuevo, lo que se escribe queda guardado para la próxima compra. Un campo opcional vacío no borra el dato que ya estaba guardado.
+
+**Gestión → Clientes** (Supervisión y Administración) permite buscar por identificación o nombre y ver la ficha con sus compras. Administración puede corregir los datos o **eliminar los datos personales** cuando el titular lo pida; las facturas ya emitidas conservan su copia por obligación tributaria. Cada consulta de una ficha queda en la auditoría.
+
+Los comprobantes con datos del cliente imprimen el **aviso de privacidad** configurado en **Ajustes**. Cada comprobante conserva el texto vigente al cobrar. El texto incluido es orientativo: revísalo con un profesional antes de usarlo con clientes reales.
+
 ## Gestión operativa
 
 | Área | Registros y operaciones |
 | --- | --- |
-| Organización | Empresas, locales, puntos de emisión, operadores con roles, clientes, tipos de identificación y medios de pago. El punto y el operador seleccionados determinan el ámbito del trabajo. El perfil inicial `demo` permite probar la aplicación local desde el primer inicio. |
+| Organización | Empresas, locales, puntos de emisión, operadores con roles, tipos de identificación y medios de pago. El punto de emisión elegido al ingresar y el operador que inició sesión determinan el ámbito del trabajo. |
 | Catálogos | Productos, categorías, tarifas de IVA demo, unidades, insumos, variantes, recetas y grupos de opciones. Las etiquetas de IVA son configurables y los precios se interpretan como importes con impuesto incluido. |
 | Compras | Proveedores, factura de compra y líneas de insumo con cantidades y costo unitario. La compra actualiza el saldo del local y registra el movimiento. |
 | Finanzas | Turnos y cierre diario por punto de emisión. Reportes de ventas por local para el día, la semana de lunes a domingo, el mes o el año. Los cobros se agrupan por fecha de venta y las devoluciones por fecha de la nota de crédito, en la hora de Ecuador continental. |

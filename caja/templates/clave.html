@@ -1,0 +1,31 @@
+{% load static %}<!doctype html>
+<html lang="es-EC">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#47291f">
+  <title>Mi clave | MoccaCream</title>
+  <link rel="icon" type="image/png" href="{% static 'caja/moccacream-icon.png' %}">
+  <link rel="stylesheet" href="{% static 'caja/caja.css' %}?v=moccacream-crema">
+  <link rel="stylesheet" href="{% static 'caja/acceso.css' %}?v=permisos-1">
+</head>
+<body>
+{% include 'iconos.html' %}
+<header class="topbar gestion-top">
+  <div class="topbar-heading"><img class="header-icon" src="{% static 'caja/moccacream-icon.png' %}" width="44" height="44" alt=""><h1>Mi clave y PIN</h1></div>
+  <div class="top-meta">{% include '_sesion.html' %}</div>
+</header>
+<main class="acceso">
+  <form method="post" class="surface acceso-panel" novalidate>
+    {% csrf_token %}
+    {% if obligatorio %}<p class="notice" role="status">Tu clave es temporal. Define una propia para continuar.</p>{% endif %}
+    <p class="muted">La clave sirve para ingresar. El PIN es un código corto para cambiar de operador o autorizar acciones en el mostrador. Al guardar se cierran tus sesiones en otros equipos.</p>
+    {% if form.non_field_errors %}<p class="notice error" role="alert">{{ form.non_field_errors.0 }}</p>{% endif %}
+    {% for campo in form %}
+    <label>{{ campo.label }}{{ campo }}{% if campo.help_text %}<small class="muted">{{ campo.help_text }}</small>{% endif %}{% for error in campo.errors %}<span class="campo-error">{{ error }}</span>{% endfor %}</label>
+    {% endfor %}
+    <div class="form-actions"><button class="primary" type="submit">Guardar</button>{% if not obligatorio %}<a class="secondary" href="{% url 'caja' %}">Cancelar</a>{% endif %}</div>
+  </form>
+</main>
+</body>
+</html>

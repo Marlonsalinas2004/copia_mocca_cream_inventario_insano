@@ -2,10 +2,10 @@ import re
 from decimal import Decimal, ROUND_HALF_UP
 
 from django import forms
-from django.contrib.auth.hashers import check_password, make_password
+from django.contrib.auth.hashers import make_password
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Count, F, Max, Q, Sum
 from django.forms import formset_factory, modelform_factory
 from django.http import HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
@@ -17,14 +17,17 @@ from django.views.decorators.http import require_GET, require_http_methods
 from . import models as m
 from .finanzas import finanzas
 from .inventario import mover_stock
+from .acceso import validar_clave, validar_pin
 from .operaciones import ErrorOperacion, contexto, emitir, redondear, saldo_caja, sesion_abierta, simular_emision
+from .permisos import (PERMISOS, PERMISOS_POR_ROL, SECCIONES_GESTION, Autorizacion, AutorizacionInvalida, RequiereAutorizacion, SinPermiso,
+                       auditar, comprobantes_visibles, denegar, requiere, resolver_autorizante)
 
 
 CATALOGOS = {
     'empresas': ('Empresas', m.Empresa, ['ruc', 'razon_social', 'nombre_comercial', 'direccion_matriz', 'obligado_contabilidad', 'regimen', 'contribuyente_especial', 'agente_retencion', 'ambiente']),
     'locales': ('Locales', m.Local, ['empresa', 'codigo', 'nombre', 'direccion', 'activo']),
     'puntos': ('Puntos de emisión', m.PuntoEmision, ['local', 'codigo', 'descripcion', 'activo']),
-    'operadores': ('Operadores', m.Operador, ['empresa', 'local', 'usuario', 'nombre', 'rol', 'activo']),
+    'operadores': ('Operadores', m.Operador, ['usuario', 'nombre', 'rol', 'local', 'activo', 'empresa', 'debe_cambiar_clave']),
     'clientes': ('Clientes', m.Cliente, ['tipo_identificacion', 'identificacion', 'nombre', 'direccion', 'correo', 'telefono']),
     'tipos-identificacion': ('Tipos de identificación', m.TipoIdentificacion, ['codigo_sri', 'nombre']),
     'proveedores': ('Proveedores', m.Proveedor, ['tipo_identificacion', 'identificacion', 'nombre', 'telefono', 'correo', 'activo']),
@@ -41,13 +44,16 @@ CATALOGOS = {
 }
 
 GRUPOS_CATALOGO = {
-    'organizacion': ['empresas', 'locales', 'puntos', 'operadores', 'clientes', 'tipos-identificacion', 'formas'],
+    'organizacion': ['empresas', 'locales', 'puntos', 'operadores', 'tipos-identificacion', 'formas'],
     'catalogos': ['categorias', 'iva', 'unidades', 'insumos', 'variantes', 'recetas', 'grupos', 'asignaciones', 'opciones'],
     'compras': ['proveedores'],
 }
 
-SECCIONES = [('organizacion', 'Organización'), ('catalogos', 'Catálogos'), ('compras', 'Compras'),
-             ('pedidos', 'Preparación'), ('documentos', 'Comprobantes')]
+SECCIONES = SECCIONES_GESTION
+PERMISO_SECCION = {codigo: permiso for codigo, _, permiso in SECCIONES}
+
+# Columnas que se muestran en la tabla de cada catálogo (por defecto, los primeros cinco campos del formulario).
+COLUMNAS = {'operadores': ['usuario', 'nombre', 'rol', 'local', 'activo', 'ultimo_acceso']}
 
 RUTAS_EMPRESA = {
     m.Local: 'empresa', m.Operador: 'empresa', m.Cliente: 'empresa', m.Proveedor: 'empresa',
@@ -67,11 +73,12 @@ def registros(modelo, ctx):
 
 
 def recursos_autorizados(seccion, ctx):
-    if ctx.puede():
-        return GRUPOS_CATALOGO.get(seccion, [])
-    if seccion == 'compras' and ctx.puede(m.Operador.Rol.BODEGA):
-        return ['proveedores']
-    return []
+    permiso = PERMISO_SECCION.get(seccion)
+    return GRUPOS_CATALOGO.get(seccion, []) if permiso and ctx.puede(permiso) else []
+
+
+def secciones_visibles(ctx):
+    return [(codigo, etiqueta) for codigo, etiqueta, permiso in SECCIONES if ctx.puede(permiso)]
 
 
 def formulario_catalogo(recurso, ctx, datos=None, instancia=None):
@@ -81,8 +88,16 @@ def formulario_catalogo(recurso, ctx, datos=None, instancia=None):
         if isinstance(campo, forms.ModelChoiceField):
             campo.queryset = registros(campo.queryset.model, ctx)
     if recurso == 'operadores':
-        formulario.fields['clave'] = forms.CharField(label='Clave de acceso', min_length=8, max_length=128, required=False,
-                                                     widget=forms.PasswordInput, help_text='Déjala vacía para conservar la clave actual.')
+        formulario.fields['clave'] = forms.CharField(label='Clave temporal', max_length=128, required=False, strip=False,
+                                                     widget=forms.PasswordInput(attrs={'autocomplete': 'new-password'}),
+                                                     help_text='Déjala vacía para conservar la actual. El operador deberá cambiarla al ingresar.')
+        formulario.fields['pin'] = forms.CharField(label='PIN temporal (4 a 6 dígitos)', max_length=6, required=False,
+                                                   widget=forms.PasswordInput(attrs={'inputmode': 'numeric', 'autocomplete': 'new-password'}),
+                                                   help_text='Opcional. Sirve para ingresar y autorizar acciones rápidamente.')
+        formulario.fields['rol'].help_text = 'Asigna el rol con menos privilegios que permita hacer el trabajo.'
+        formulario.fields['activo'].help_text = 'Desactiva a quien deja el negocio: su historial se conserva.'
+        if instancia is None:
+            formulario.initial.setdefault('rol', m.Operador.Rol.CAJA)
     if recurso == 'formas' and instancia:
         formulario.fields['codigo'].disabled = True
     if recurso in ('variantes', 'opciones'):
@@ -108,14 +123,7 @@ def validar_catalogo(recurso, formulario, ctx):
     if recurso == 'opciones' and datos['producto_extra'] and datos['producto_extra'].tipo != m.TipoProducto.TOPPING:
         raise ErrorOperacion('El producto adicional debe ser del tipo Topping.')
     if recurso == 'operadores':
-        if datos['local'] and datos['local'].empresa_id != datos['empresa'].pk:
-            raise ErrorOperacion('El local debe pertenecer a la empresa del operador.')
-        if formulario.instance.pk == 1 and (not datos['activo'] or datos['rol'] != m.Operador.Rol.ADMIN or datos['empresa'].pk != 1):
-            raise ErrorOperacion('El operador inicial debe seguir activo como administrador de la empresa de demostración.')
-        if formulario.instance.pk == 1 and datos['clave']:
-            raise ErrorOperacion('El acceso inicial es de demostración. Crea otro operador para probar el acceso con clave.')
-        if formulario.instance.pk != 1 and not (datos['clave'] or formulario.instance.clave_hash):
-            raise ErrorOperacion('Ingresa una clave para el nuevo operador.')
+        validar_operador(formulario, ctx)
     if recurso in ('locales', 'puntos') and formulario.instance.pk == 1 and not datos['activo']:
         raise ErrorOperacion('El local y el punto inicial deben seguir activos para abrir la demo.')
     if recurso == 'clientes' and (datos['identificacion'] == '9999999999999' or datos['tipo_identificacion'].codigo_sri == '07'
@@ -128,37 +136,108 @@ def validar_catalogo(recurso, formulario, ctx):
         raise ErrorOperacion('Ya existe un grupo con ese nombre.')
 
 
+def validar_operador(formulario, ctx):
+    datos = formulario.cleaned_data
+    instancia = formulario.instance
+    if datos['local'] and datos['local'].empresa_id != datos['empresa'].pk:
+        raise ErrorOperacion('El local debe pertenecer a la empresa del operador.')
+    try:
+        if datos.get('clave'):
+            validar_clave(datos['clave'], datos['usuario'])
+        if datos.get('pin'):
+            validar_pin(datos['pin'])
+    except forms.ValidationError as exc:
+        raise ErrorOperacion(exc.messages[0]) from None
+    if not instancia.pk and not (datos.get('clave') or datos.get('pin')):
+        raise ErrorOperacion('Asigna una clave o un PIN temporal al nuevo operador.')
+    # La instancia ya trae los datos del formulario: se compara con lo guardado en la base.
+    guardado = m.Operador.objects.filter(pk=instancia.pk).values('rol', 'activo', 'empresa_id').first() if instancia.pk else None
+    if guardado and instancia.pk == ctx.operador.pk and (datos['rol'] != guardado['rol'] or not datos['activo']):
+        raise ErrorOperacion('No puedes cambiar tu propio rol ni desactivarte. Pide a otro administrador que lo haga.')
+    era_admin = guardado and guardado['activo'] and guardado['rol'] == m.Operador.Rol.ADMIN
+    sigue_admin = datos['activo'] and datos['rol'] == m.Operador.Rol.ADMIN and datos['empresa'].pk == (guardado or {}).get('empresa_id')
+    if era_admin and not sigue_admin and not m.Operador.objects.filter(
+            empresa_id=guardado['empresa_id'], rol=m.Operador.Rol.ADMIN, activo=True).exclude(pk=instancia.pk).exists():
+        raise ErrorOperacion('La empresa debe conservar al menos un administrador activo.')
+
+
+def guardar_operador(formulario, ctx):
+    objeto = formulario.instance
+    datos = formulario.cleaned_data
+    anterior = m.Operador.objects.filter(pk=objeto.pk).values('rol', 'activo', 'local_id', 'empresa_id').first() if objeto.pk else None
+    cambios = [campo for campo in ('rol', 'activo', 'local_id', 'empresa_id') if anterior and anterior[campo] != getattr(objeto, campo)]
+    credenciales = [nombre for nombre, campo in (('clave', 'clave'), ('PIN', 'pin')) if datos.get(campo)]
+    if datos.get('clave'):
+        objeto.clave_hash = make_password(datos['clave'])
+    if datos.get('pin'):
+        objeto.pin_hash = make_password(datos['pin'])
+    propio = objeto.pk == ctx.operador.pk
+    if credenciales and not propio:
+        objeto.debe_cambiar_clave = True
+    if credenciales or (anterior and cambios):
+        objeto.bloqueado_hasta = None
+        objeto.intentos_fallidos = 0
+    revocar = bool(anterior and (cambios or credenciales))
+    objeto.save()
+    if revocar:
+        m.Operador.objects.filter(pk=objeto.pk).update(version_sesion=F('version_sesion') + 1)
+    detalle = {'rol': objeto.rol, 'activo': objeto.activo, 'cambios': cambios, 'credenciales': credenciales}
+    if anterior is None:
+        auditar('operador.crear', f'Operador {objeto.usuario} creado con rol {objeto.get_rol_display()}.', ctx, operador_afectado=objeto.pk, **detalle)
+    else:
+        textos = []
+        if 'rol' in cambios:
+            textos.append(f'rol {m.Operador.Rol(anterior["rol"]).label} → {objeto.get_rol_display()}')
+        if 'activo' in cambios:
+            textos.append('activado' if objeto.activo else 'desactivado')
+        if credenciales:
+            textos.append(f'{" y ".join(credenciales)} restablecido')
+        auditar('operador.editar', f'Operador {objeto.usuario}: {", ".join(textos) or "datos actualizados"}.', ctx,
+                operador_afectado=objeto.pk, anterior=anterior, **detalle)
+    return objeto
+
+
 @transaction.atomic
 def guardar_catalogo(recurso, formulario, ctx):
     validar_catalogo(recurso, formulario, ctx)
+    if recurso == 'operadores':
+        return guardar_operador(formulario, ctx)
     objeto = formulario.save(commit=False)
     if recurso in ('categorias', 'clientes', 'proveedores', 'grupos', 'insumos'):
         objeto.empresa = ctx.empresa
     if recurso == 'insumos':
         objeto.unidad = objeto.medida.abreviatura
-    if recurso == 'operadores' and formulario.cleaned_data['clave']:
-        objeto.clave_hash = make_password(formulario.cleaned_data['clave'])
     if recurso in ('categorias', 'clientes', 'proveedores', 'insumos'):
         modelo = type(objeto)
         campo = 'identificacion' if recurso in ('clientes', 'proveedores') else 'nombre'
         if modelo.objects.filter(empresa=ctx.empresa, **{campo: getattr(objeto, campo)}).exclude(pk=objeto.pk).exists():
             raise ErrorOperacion('Ya existe un registro con esos datos para esta empresa.')
+    nuevo = objeto.pk is None
     objeto.save()
     if recurso == 'variantes' and objeto.principal:
         m.Producto.objects.filter(pk=objeto.producto_id).update(precio_centavos=objeto.precio_centavos)
+    cambios = sorted(formulario.changed_data)
+    # La bitácora no se puede borrar: de los clientes solo se guarda el número interno, no sus datos personales.
+    nombre = f'#{objeto.pk}' if recurso == 'clientes' else str(objeto)[:120]
+    auditar('catalogo.crear' if nuevo else 'catalogo.editar',
+            f'{CATALOGOS[recurso][0]}: {"creado" if nuevo else "editado"} «{nombre}».', ctx,
+            recurso=recurso, registro=objeto.pk, campos=cambios)
+    return objeto
 
 
 def valor_celda(objeto, campo):
     valor = getattr(objeto, f'get_{campo}_display', lambda: getattr(objeto, campo))()
     if isinstance(valor, bool):
         return 'Sí' if valor else 'No'
+    if hasattr(valor, 'tzinfo'):
+        return timezone.localtime(valor).strftime('%d/%m/%Y %H:%M')
     return '—' if valor is None or valor == '' else str(valor)
 
 
-class FormularioContexto(forms.Form):
-    punto = forms.ModelChoiceField(queryset=m.PuntoEmision.objects.filter(activo=True, local__activo=True).select_related('local', 'local__empresa'))
-    usuario = forms.CharField(max_length=50, label='Usuario del operador')
-    clave = forms.CharField(max_length=128, required=False, widget=forms.PasswordInput)
+def cabecera(formulario, modelo, campo):
+    if campo in formulario.fields:
+        return formulario.fields[campo].label
+    return str(modelo._meta.get_field(campo).verbose_name).capitalize()
 
 
 class FormularioCompra(forms.Form):
@@ -205,39 +284,27 @@ def registrar_compra(ctx, datos, filas):
         insumo.costo_unitario = ((saldo * costo_anterior + cantidad * costo) / (saldo + cantidad)).quantize(Decimal('.0001'), rounding=ROUND_HALF_UP)
         insumo.save(update_fields=['costo_unitario'])
         mover_stock(ctx, insumo, cantidad, m.TipoMovimiento.COMPRA, detalle_compra=detalle, costo_unitario=costo)
+    auditar('compra.registrar', f'Compra {compra.numero_factura} de {compra.proveedor} con {len(filas)} línea(s).', ctx,
+            compra=compra.pk, total=compra.total)
     return compra
 
 
+ACCIONES_DOCUMENTO = {'reintentar': 'Reintento de autorización', 'enviar': 'Recepción simulada', 'rechazar': 'Rechazo simulado',
+                      'correo': 'Envío por correo simulado'}
+
+
 @transaction.atomic
-def operar_documento(ctx, datos, accion):
-    doc = get_object_or_404(m.ComprobanteElectronico.objects.select_related('venta', 'punto__local'),
-                           pk=datos.get('documento'), venta__empresa=ctx.empresa, punto__local=ctx.local)
-    if accion == 'reintentar':
-        if doc.estado_sri != 'autorizado':
-            simular_emision(doc)
-        return 'Documento autorizado en la simulación.'
-    if accion == 'enviar':
-        if doc.venta.estado == m.Venta.Estado.ANULADA:
-            raise ErrorOperacion('Los comprobantes de ventas anuladas conservan su estado.')
-        doc.estado_sri = 'enviado'
-        doc.intentos += 1
-        doc.numero_autorizacion = ''
-        doc.fecha_autorizacion = None
-        doc.mensajes_sri = 'Recepción de demostración registrada.'
-        doc.save(update_fields=['estado_sri', 'intentos', 'numero_autorizacion', 'fecha_autorizacion', 'mensajes_sri'])
-        return 'Recepción de demostración registrada.'
-    if accion == 'rechazar':
-        if doc.venta.estado == m.Venta.Estado.ANULADA:
-            raise ErrorOperacion('Los comprobantes de ventas anuladas conservan su estado.')
-        simular_emision(doc, 'rechazado')
-        return 'Rechazo de demostración registrado.'
-    if accion == 'correo':
-        if doc.estado_sri != 'autorizado' or not doc.venta.comprador.get('correo'):
-            raise ErrorOperacion('Se necesita un comprobante autorizado en demo y un correo registrado.')
-        doc.enviado_correo = True
-        doc.save(update_fields=['enviado_correo'])
-        return 'Envío por correo simulado y registrado.'
+def operar_documento(ctx, datos, accion, autorizante=None):
+    doc = get_object_or_404(comprobantes_visibles(ctx).select_related('venta', 'punto__local'), pk=datos.get('documento'))
+    if accion in ACCIONES_DOCUMENTO:
+        Autorizacion(ctx).exigir('comprobantes.gestionar')
+        mensaje = operar_estado_documento(doc, accion)
+        auditar(f'comprobante.{accion}', f'{ACCIONES_DOCUMENTO[accion]}: {doc.get_tipo_display()} {doc.numero}.', ctx, comprobante=doc.pk)
+        return mensaje
     venta = doc.venta
+    # Separación de funciones: quien registró la venta no puede autorizar su propia anulación.
+    responsable = Autorizacion(ctx, autorizante).exigir('comprobante.anular', excluir={venta.operador_id}, motivo=(
+        'Anular una factura requiere la autorización de Supervisión, y no puede darla quien registró la venta.'))
     motivo = (datos.get('motivo') or '').strip()
     if doc.tipo != m.ComprobanteElectronico.Tipo.FACTURA or venta.estado == m.Venta.Estado.ANULADA:
         raise ErrorOperacion('La venta ya tiene una anulación o el documento no es una factura.')
@@ -257,7 +324,35 @@ def operar_documento(ctx, datos, accion):
     nota = emitir(venta, m.ComprobanteElectronico.Tipo.NOTA, original=doc, motivo=motivo)
     venta.estado = m.Venta.Estado.ANULADA
     venta.save(update_fields=['estado'])
+    auditar('comprobante.anular', f'Factura {doc.numero} anulada con la nota de crédito {nota.numero}: {motivo}', ctx,
+            autorizado_por=responsable, venta=venta.pk, factura=doc.pk, nota=nota.pk, total=venta.total_centavos,
+            vendio=venta.operador_id, repuso_inventario=bool(datos.get('reponer')))
     return f'Nota de crédito demo {nota.numero} registrada.'
+
+
+def operar_estado_documento(doc, accion):
+    if accion == 'reintentar':
+        if doc.estado_sri != 'autorizado':
+            simular_emision(doc)
+        return 'Documento autorizado en la simulación.'
+    if accion in ('enviar', 'rechazar') and doc.venta.estado == m.Venta.Estado.ANULADA:
+        raise ErrorOperacion('Los comprobantes de ventas anuladas conservan su estado.')
+    if accion == 'enviar':
+        doc.estado_sri = 'enviado'
+        doc.intentos += 1
+        doc.numero_autorizacion = ''
+        doc.fecha_autorizacion = None
+        doc.mensajes_sri = 'Recepción de demostración registrada.'
+        doc.save(update_fields=['estado_sri', 'intentos', 'numero_autorizacion', 'fecha_autorizacion', 'mensajes_sri'])
+        return 'Recepción de demostración registrada.'
+    if accion == 'rechazar':
+        simular_emision(doc, 'rechazado')
+        return 'Rechazo de demostración registrado.'
+    if doc.estado_sri != 'autorizado' or not doc.venta.comprador.get('correo'):
+        raise ErrorOperacion('Se necesita un comprobante autorizado en demo y un correo registrado.')
+    doc.enviado_correo = True
+    doc.save(update_fields=['enviado_correo'])
+    return 'Envío por correo simulado y registrado.'
 
 
 def url_gestion(seccion, mensaje=''):
@@ -265,33 +360,98 @@ def url_gestion(seccion, mensaje=''):
     return reverse('gestion') + '?' + urlencode({'seccion': seccion, 'mensaje': mensaje})
 
 
+CONSUMIDOR_FINAL = '9999999999999'
+
+
+def clientes_de(ctx):
+    return m.Cliente.objects.filter(empresa=ctx.empresa).exclude(identificacion=CONSUMIDOR_FINAL).select_related('tipo_identificacion')
+
+
+@transaction.atomic
+def anonimizar_cliente(ctx, cliente, motivo):
+    """Elimina los datos personales de la ficha. Las facturas ya emitidas conservan su copia por obligación tributaria."""
+    cliente.identificacion = f'ELIMINADO-{cliente.pk}'
+    cliente.nombre = 'Datos eliminados'
+    cliente.direccion = cliente.correo = cliente.telefono = ''
+    cliente.save()
+    auditar('cliente.anonimizar', f'Datos personales del cliente #{cliente.pk} eliminados: {motivo}', ctx, cliente=cliente.pk)
+
+
+def panel_clientes(request, ctx):
+    """Listado con búsqueda y ficha del cliente con sus compras. Devuelve (datos, redirección)."""
+    gestionar = ctx.puede('clientes.gestionar')
+    clientes = clientes_de(ctx)
+    elegido = request.GET.get('cliente', '')
+    if elegido.isdecimal():
+        cliente = get_object_or_404(clientes, pk=elegido)
+        accion = request.POST.get('accion')
+        formulario = formulario_catalogo('clientes', ctx, request.POST if accion == 'cliente' else None, cliente) if gestionar else None
+        error = ''
+        if request.method == 'POST' and not gestionar:
+            return None, denegar(request, 'Solo Administración puede modificar los datos de los clientes.', 'clientes.gestionar')
+        if accion == 'cliente' and formulario.is_valid():
+            try:
+                guardar_catalogo('clientes', formulario, ctx)
+                return None, redirect(f'{url_gestion("clientes", "Datos del cliente actualizados.")}&cliente={cliente.pk}')
+            except ErrorOperacion as exc:
+                formulario.add_error(None, str(exc))
+        if accion == 'anonimizar':
+            motivo = request.POST.get('motivo', '').strip()
+            if cliente.identificacion.startswith('ELIMINADO-'):
+                error = 'Los datos de este cliente ya fueron eliminados.'
+            elif not 3 <= len(motivo) <= 200:
+                error = 'Indica el motivo de la eliminación, por ejemplo «Solicitud del titular».'
+            else:
+                anonimizar_cliente(ctx, cliente, motivo)
+                return None, redirect(url_gestion('clientes', 'Datos personales eliminados. Las facturas emitidas conservan su copia legal.'))
+        if request.method == 'GET':
+            auditar('cliente.ver', f'Ficha del cliente #{cliente.pk} consultada.', ctx, cliente=cliente.pk)
+        ventas = cliente.venta_set.exclude(estado=m.Venta.Estado.BORRADOR).select_related('punto__local').order_by('-fecha')
+        resumen = ventas.filter(estado=m.Venta.Estado.EMITIDA).aggregate(compras=Count('pk'), total=Sum('total_centavos', default=0))
+        return {'cliente': cliente, 'form': formulario, 'error': error, 'resumen': resumen, 'gestionar': gestionar,
+                'eliminado': cliente.identificacion.startswith('ELIMINADO-'),
+                'ventas': Paginator(ventas, 15).get_page(request.GET.get('pagina'))}, None
+    busqueda = request.GET.get('q', '').strip()[:100]
+    if busqueda:
+        clientes = clientes.filter(Q(identificacion__startswith=busqueda) | Q(nombre__icontains=busqueda))
+    clientes = clientes.annotate(compras=Count('venta', filter=Q(venta__estado=m.Venta.Estado.EMITIDA)),
+                                 ultima=Max('venta__fecha')).order_by('nombre', 'pk')
+    return {'busqueda': busqueda, 'pagina': Paginator(clientes, 20).get_page(request.GET.get('pagina'))}, None
+
+
+def panel_auditoria(request, ctx):
+    registros_bitacora = m.RegistroAuditoria.objects.filter(empresa=ctx.empresa).select_related('operador', 'autorizado_por', 'punto__local')
+    filtro = request.GET.get('accion', '').strip()
+    if filtro and re.fullmatch(r'[a-z_.]{1,40}', filtro):
+        registros_bitacora = registros_bitacora.filter(accion__startswith=filtro)
+    usuario = request.GET.get('usuario', '').strip()[:50]
+    if usuario:
+        registros_bitacora = registros_bitacora.filter(operador__usuario=usuario)
+    grupos = sorted({accion.split('.')[0] for accion in m.RegistroAuditoria.objects.filter(empresa=ctx.empresa)
+                     .values_list('accion', flat=True).distinct()})
+    return {'pagina': Paginator(registros_bitacora, 40).get_page(request.GET.get('pagina')), 'filtro': filtro,
+            'usuario': usuario, 'grupos': grupos}
+
+
 @never_cache
 @require_http_methods(['GET', 'POST'])
+@requiere(*{permiso for _, _, permiso in SECCIONES})
 def gestion(request):
-    seccion = request.GET.get('seccion', 'organizacion')
+    ctx = contexto(request)
+    visibles = secciones_visibles(ctx)
+    seccion = request.GET.get('seccion') or visibles[0][0]
     if seccion == 'caja':
         return finanzas(request) if request.method == 'POST' else redirect('finanzas')
-    ctx = contexto(request)
-    if seccion not in dict(SECCIONES):
-        seccion = 'organizacion'
+    if seccion not in PERMISO_SECCION:
+        seccion = visibles[0][0]
+    if not ctx.puede(PERMISO_SECCION[seccion]):
+        return denegar(request, 'Tu rol no tiene acceso a esta sección de Gestión.', PERMISO_SECCION[seccion])
     recursos = recursos_autorizados(seccion, ctx)
     recurso = request.GET.get('recurso')
     accion = request.POST.get('accion')
     error = ''
-    catalogo = objeto = compra = lineas = None
-    cambio = FormularioContexto(initial={'punto': ctx.punto, 'usuario': ctx.operador.usuario})
-    if request.method == 'POST' and accion == 'contexto':
-        cambio = FormularioContexto(request.POST)
-        if cambio.is_valid():
-            datos = cambio.cleaned_data
-            punto = datos['punto']
-            operador = m.Operador.objects.filter(usuario=datos['usuario'], activo=True, empresa=punto.local.empresa).first()
-            if (operador and (not operador.local_id or operador.local_id == punto.local_id)
-                    and (operador.pk == 1 and not operador.clave_hash or check_password(datos['clave'], operador.clave_hash))):
-                request.session['punto_demo'] = punto.pk
-                request.session['operador_demo'] = operador.pk
-                return redirect('caja')
-            error = 'Verifica el punto de emisión, el usuario y la clave del operador.'
+    autorizar_documento = None
+    catalogo = objeto = compra = lineas = auditoria = None
     if recurso and recurso in recursos:
         _, modelo, campos = CATALOGOS[recurso]
         editar = request.GET.get('editar')
@@ -305,13 +465,17 @@ def gestion(request):
             except ErrorOperacion as exc:
                 formulario.add_error(None, str(exc))
         pagina = Paginator(listado, 20).get_page(request.GET.get('pagina'))
-        visibles = campos[:5]
+        columnas = COLUMNAS.get(recurso, campos[:5])
         catalogo = {'nombre': CATALOGOS[recurso][0], 'form': formulario, 'pagina': pagina,
-                    'cabeceras': [formulario.fields[campo].label for campo in visibles],
-                    'filas': [(fila.pk, [valor_celda(fila, campo) for campo in visibles]) for fila in pagina]}
-    puede_caja = ctx.puede(m.Operador.Rol.CAJA)
-    puede_bodega = ctx.puede(m.Operador.Rol.BODEGA)
-    if seccion == 'compras' and puede_bodega:
+                    'cabeceras': [cabecera(formulario, modelo, campo) for campo in columnas],
+                    'filas': [(fila.pk, [valor_celda(fila, campo) for campo in columnas]) for fila in pagina]}
+        if recurso == 'operadores':
+            admins = listado.filter(rol=m.Operador.Rol.ADMIN, activo=True).count()
+            catalogo['aviso'] = (f'Hay {admins} administradores activos. Conviene tener pocos y usar Supervisión o Caja para el trabajo diario.'
+                                 if admins > 2 else '')
+            catalogo['roles'] = [(etiqueta, sorted(PERMISOS[p] for p in PERMISOS_POR_ROL[valor]))
+                                 for valor, etiqueta in m.Operador.Rol.choices]
+    if seccion == 'compras':
         compra = FormularioCompra(request.POST if accion == 'compra' else None, ctx=ctx, initial={'fecha': timezone.localdate()})
         lineas = LineasCompra(request.POST if accion == 'compra' else None, form_kwargs={'ctx': ctx})
         if accion == 'compra' and compra.is_valid() and lineas.is_valid():
@@ -320,38 +484,48 @@ def gestion(request):
                 return redirect(url_gestion(seccion, f'Compra {registrada.numero_factura} registrada.'))
             except ErrorOperacion as exc:
                 compra.add_error(None, str(exc))
-    if seccion == 'pedidos' and puede_caja and accion == 'preparacion':
+    if seccion == 'pedidos' and accion == 'preparacion':
         estado = request.POST.get('estado')
         venta_id = request.POST.get('venta', '')
         if estado in m.Venta.Preparacion.values and venta_id.isdecimal():
             m.Venta.objects.filter(pk=venta_id, punto__local=ctx.local, estado=m.Venta.Estado.EMITIDA).update(preparacion=estado)
             return redirect(url_gestion(seccion, 'Estado de preparación actualizado.'))
         error = 'Selecciona un estado válido.'
-    if seccion == 'documentos' and puede_caja and accion in ('reintentar', 'enviar', 'rechazar', 'correo', 'anular'):
+    if seccion == 'documentos' and accion in (*ACCIONES_DOCUMENTO, 'anular'):
         if not request.POST.get('documento', '').isdecimal():
             return HttpResponseForbidden('Documento inválido.')
         try:
-            return redirect(url_gestion(seccion, operar_documento(ctx, request.POST, accion)))
-        except ErrorOperacion as exc:
+            autorizante = resolver_autorizante(ctx, request.POST) if accion == 'anular' else None
+            return redirect(url_gestion(seccion, operar_documento(ctx, request.POST, accion, autorizante)))
+        except (ErrorOperacion, SinPermiso, AutorizacionInvalida) as exc:
             error = str(exc)
+            if isinstance(exc, (RequiereAutorizacion, AutorizacionInvalida)):
+                autorizar_documento = int(request.POST['documento'])
+    if seccion == 'auditoria':
+        auditoria = panel_auditoria(request, ctx)
+    clientes = None
+    if seccion == 'clientes':
+        clientes, respuesta = panel_clientes(request, ctx)
+        if respuesta is not None:
+            return respuesta
+    ver_costos = ctx.puede('costos.ver')
     compras = m.Compra.objects.filter(local=ctx.local).select_related('proveedor').prefetch_related('detalles__insumo').order_by('-pk')[:30] if compra else []
-    pedidos = m.Venta.objects.filter(punto__local=ctx.local, estado=m.Venta.Estado.EMITIDA).prefetch_related('detalles').order_by('-pk')[:30] if puede_caja and seccion == 'pedidos' else []
-    borradores = m.Venta.objects.filter(punto=ctx.punto, estado=m.Venta.Estado.BORRADOR).order_by('-pk')[:30] if puede_caja and seccion == 'pedidos' else []
-    documentos = m.ComprobanteElectronico.objects.filter(punto__local=ctx.local).select_related('venta', 'punto__local').order_by('-pk')[:30] if puede_caja and seccion == 'documentos' else []
-    return render(request, 'gestion.html', {'ctx': ctx, 'seccion': seccion, 'secciones': SECCIONES, 'cambio': cambio,
+    pedidos = m.Venta.objects.filter(punto__local=ctx.local, estado=m.Venta.Estado.EMITIDA).prefetch_related('detalles').order_by('-pk')[:30] if seccion == 'pedidos' else []
+    borradores = m.Venta.objects.filter(punto=ctx.punto, estado=m.Venta.Estado.BORRADOR).order_by('-pk')[:30] if seccion == 'pedidos' else []
+    documentos = comprobantes_visibles(ctx).select_related('venta', 'punto__local').order_by('-pk')[:30] if seccion == 'documentos' else []
+    return render(request, 'gestion.html', {'ctx': ctx, 'seccion': seccion, 'secciones': visibles,
         'recursos': [(clave, CATALOGOS[clave][0]) for clave in recursos], 'recurso': recurso, 'objeto': objeto, 'catalogo': catalogo,
         'error': error, 'mensaje': request.GET.get('mensaje', ''), 'compra': compra, 'lineas': lineas, 'compras': compras,
-        'puede_caja': puede_caja, 'puede_bodega': puede_bodega, 'pedidos': pedidos, 'estados': m.Venta.Preparacion.choices,
-        'documentos': documentos, 'borradores': borradores})
+        'ver_costos': ver_costos, 'pedidos': pedidos, 'estados': m.Venta.Preparacion.choices, 'auditoria': auditoria,
+        'documentos': documentos, 'borradores': borradores, 'autorizar_documento': autorizar_documento, 'clientes': clientes})
 
 
 @never_cache
 @require_GET
+@requiere('comprobantes.ver')
 def xml_demo(request, pk):
     ctx = contexto(request)
-    if not ctx.puede(m.Operador.Rol.CAJA):
-        return HttpResponseForbidden()
-    doc = get_object_or_404(m.ComprobanteElectronico.objects.select_related('punto__local'), pk=pk, punto__local=ctx.local)
+    doc = get_object_or_404(comprobantes_visibles(ctx).select_related('punto__local'), pk=pk)
     respuesta = HttpResponse(doc.xml_demo, content_type='application/xml; charset=utf-8')
     respuesta['Content-Disposition'] = f'attachment; filename="DEMO-{doc.tipo}-{doc.numero}.xml"'
     return respuesta

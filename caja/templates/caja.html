@@ -8,10 +8,11 @@
   <link rel="icon" type="image/png" href="{% static 'caja/moccacream-icon.png' %}">
   <link rel="stylesheet" href="{% static 'caja/caja.css' %}?v=moccacream-crema">
   <link rel="stylesheet" href="{% static 'caja/tablet.css' %}?v=moccacream-crema">
+  <link rel="stylesheet" href="{% static 'caja/acceso.css' %}?v=permisos-1">
 </head>
 <body>
 {% include 'iconos.html' %}
-<div class="app" id="app" data-negocio="{{ config.negocio }}" data-catalogo="{% url 'productos' %}" data-inventario="{% url 'inventario' %}" data-ventas="{% url 'historial' %}" data-ajustes="{% url 'ajustes' %}" data-borrador="{% url 'guardar_borrador' %}" data-photos="{% static 'caja/fotos/' %}" data-caja-estado="{{ estado_caja }}" data-contexto="{{ contexto.empresa.pk }}-{{ contexto.punto.pk }}">
+<div class="app" id="app" data-negocio="{{ config.negocio }}" data-catalogo="{% url 'productos' %}" data-inventario="{% url 'inventario' %}" data-ventas="{% url 'historial' %}" data-ajustes="{% url 'ajustes' %}" data-borrador="{% url 'guardar_borrador' %}" data-photos="{% static 'caja/fotos/' %}" data-caja-estado="{{ estado_caja }}" data-contexto="{{ contexto.empresa.pk }}-{{ contexto.punto.pk }}" data-clientes="{% url 'buscar_cliente' %}" data-ingreso="{% url 'ingresar' %}" data-clave="{% url 'cambiar_clave' %}">
   <a class="skip-link" href="#contenido">Ir al contenido</a>
   <aside class="sidebar">
     <a class="brand" href="#venta">
@@ -21,12 +22,12 @@
       <span class="brand-details"><strong id="marca">{{ config.negocio }}</strong><small id="terminal">{{ config.terminal }}</small></span>
     </a>
     <nav class="nav" aria-label="Módulos de la caja">
-      <a href="#venta" data-module="venta" aria-current="page"><svg aria-hidden="true"><use href="#i-grid"/></svg><span>Punto de venta</span></a>
-      <a href="#productos" data-module="productos"><svg aria-hidden="true"><use href="#i-helado"/></svg><span>Productos</span></a>
-      <a href="#inventario" data-module="inventario"><svg aria-hidden="true"><use href="#i-inventario"/></svg><span>Inventario</span></a>
-      <a href="#historial" data-module="historial"><svg aria-hidden="true"><use href="#i-recibo"/></svg><span>Historial</span></a>
-      <a href="{% url 'finanzas' %}"><svg aria-hidden="true"><use href="#i-finanzas"/></svg><span>Finanzas</span></a>
-      <a href="#ajustes" data-module="ajustes"><svg aria-hidden="true"><use href="#i-ajustes"/></svg><span>Ajustes</span></a>
+      {% if 'venta.cobrar' in permisos %}<a href="#venta" data-module="venta"><svg aria-hidden="true"><use href="#i-grid"/></svg><span>Punto de venta</span></a>{% endif %}
+      {% if 'productos.editar' in permisos %}<a href="#productos" data-module="productos"><svg aria-hidden="true"><use href="#i-helado"/></svg><span>Productos</span></a>{% endif %}
+      {% if 'inventario.ver' in permisos %}<a href="#inventario" data-module="inventario"><svg aria-hidden="true"><use href="#i-inventario"/></svg><span>Inventario</span></a>{% endif %}
+      {% if 'ventas.ver_punto' in permisos or 'ventas.ver_local' in permisos %}<a href="#historial" data-module="historial"><svg aria-hidden="true"><use href="#i-recibo"/></svg><span>Historial</span></a>{% endif %}
+      {% if 'caja.turno' in permisos or 'reportes.ver' in permisos %}<a href="{% url 'finanzas' %}"><svg aria-hidden="true"><use href="#i-finanzas"/></svg><span>Finanzas</span></a>{% endif %}
+      {% if 'ajustes.editar' in permisos %}<a href="#ajustes" data-module="ajustes"><svg aria-hidden="true"><use href="#i-ajustes"/></svg><span>Ajustes</span></a>{% endif %}
     </nav>
     <div class="sidebar-foot"><span class="avatar" aria-hidden="true">{{ contexto.operador.nombre|first }}</span><div><strong>{{ contexto.operador.nombre }}</strong><small>{{ contexto.operador.get_rol_display }} · {{ contexto.local.nombre }}</small></div></div>
   </aside>
@@ -34,7 +35,7 @@
   <main class="workspace" id="contenido" tabindex="-1">
     <header class="topbar">
       <div class="topbar-heading"><img class="mobile-brand" src="{% static 'caja/moccacream-logo.png' %}" width="132" height="44" alt="MoccaCream"><h1 id="titulo-modulo">Punto de venta</h1></div>
-      <div class="top-meta"><a class="secondary" href="{% url 'gestion' %}">Gestión</a><span class="fecha" id="fecha-actual"></span><span class="demo-badge"><i></i> Modo demo</span></div>
+      <div class="top-meta">{% if acceso_gestion %}<a class="secondary" href="{% url 'gestion' %}">Gestión</a>{% endif %}<span class="fecha" id="fecha-actual"></span><span class="demo-badge"><i></i> Modo demo</span>{% include '_sesion.html' %}</div>
     </header>
     <noscript><p class="notice error">Activa JavaScript para usar la caja de demostración.</p></noscript>
 
@@ -70,11 +71,12 @@
           <fieldset class="cobro-campos" id="comprador-fields"><legend>Comprador</legend>
             <label><span class="sr-only">Tipo de comprador</span><select id="comprador-modo"><option value="final">Consumidor final</option><option value="datos">Con datos del cliente</option></select></label>
             <div class="cobro-campos comprador-datos" id="comprador-datos" hidden>
-              <label>Nombre o razón social<input id="comprador-nombre" maxlength="200" autocomplete="off" disabled></label>
               <label>Identificación<select id="comprador-tipo" disabled>{% for tipo in tipos_id %}<option value="{{ tipo.codigo_sri }}" {% if tipo.codigo_sri == '05' %}selected{% endif %}>{{ tipo.nombre }}</option>{% endfor %}</select></label>
-              <label>Número de identificación<input id="comprador-identificacion" maxlength="20" autocomplete="off" disabled></label>
+              <label>Número de identificación<input id="comprador-identificacion" maxlength="20" autocomplete="off" disabled aria-describedby="comprador-estado"></label>
+              <p id="comprador-estado" class="cash-message" role="status"></p>
+              <label>Nombre o razón social<input id="comprador-nombre" maxlength="200" autocomplete="off" disabled></label>
               <label>Correo (opcional)<input id="comprador-correo" type="email" maxlength="254" autocomplete="off" disabled></label>
-              <details><summary>Dirección y teléfono</summary><div class="cobro-campos comprador-datos"><label>Dirección<input id="comprador-direccion" maxlength="300" autocomplete="off" disabled></label><label>Teléfono<input id="comprador-telefono" maxlength="25" autocomplete="off" disabled></label></div></details>
+              <details id="comprador-extra"><summary>Dirección y teléfono</summary><div class="cobro-campos comprador-datos"><label>Dirección<input id="comprador-direccion" maxlength="300" autocomplete="off" disabled></label><label>Teléfono<input id="comprador-telefono" maxlength="25" autocomplete="off" disabled></label></div></details>
             </div>
           </fieldset>
           <fieldset class="pago-field">
@@ -85,13 +87,8 @@
               {% endfor %}
             </div>
           </fieldset>
-          <details class="ajustes-cobro" id="pago-opciones"><summary>Pago combinado, referencia y ajustes</summary>
+          <details class="ajustes-cobro" id="pago-opciones"><summary>Referencia, descuento y propina</summary>
             <div class="cobro-campos comprador-datos">
-              <label class="checkbox"><input type="checkbox" id="pago-combinado"> Dividir el pago</label>
-              <div class="cobro-campos comprador-datos" id="pagos-mixtos" hidden>
-                {% for codigo, etiqueta in metodos %}<div class="ajuste-fila"><label>{{ etiqueta }} (USD)<input type="text" class="pago-importe" data-forma="{{ codigo }}" inputmode="decimal" placeholder="0,00" maxlength="10"></label>{% if codigo != 'efectivo' %}<label>Referencia<input type="text" id="ref-{{ codigo }}" maxlength="50" autocomplete="off"></label>{% endif %}</div>{% endfor %}
-                <p id="pagos-faltante" class="cash-message" role="status"></p>
-              </div>
               <label id="referencia-simple">Referencia de pago (opcional)<input type="text" id="pago-referencia" maxlength="50" autocomplete="off"></label>
               <div class="ajuste-fila"><label>Descuento (USD)<input id="venta-descuento" inputmode="decimal" placeholder="0,00" maxlength="10"></label><label>Propina (USD)<input id="venta-propina" inputmode="decimal" placeholder="0,00" maxlength="10"></label></div>
             </div>
@@ -114,7 +111,7 @@
     </section>
 
     <section id="module-productos" hidden>
-      <div class="section-head"><div><h2>Catálogo de productos</h2><p>Administra precios, disponibilidad y recetas.</p></div><button class="primary" id="nuevo-producto" type="button"><svg aria-hidden="true"><use href="#i-plus"/></svg> Nuevo producto</button></div>
+      <div class="section-head"><div><h2>Catálogo de productos</h2><p>Administra precios, disponibilidad y recetas.</p></div><button class="primary" id="nuevo-producto" type="button" {% if 'productos.editar' not in permisos %}hidden{% endif %}><svg aria-hidden="true"><use href="#i-plus"/></svg> Nuevo producto</button></div>
       <div class="surface">
         <div class="table-tools"><label class="search"><svg aria-hidden="true"><use href="#i-buscar"/></svg><span class="sr-only">Buscar en el catálogo</span><input id="buscar-admin" type="search" placeholder="Buscar producto…" autocomplete="off"></label><span class="muted" id="admin-cuenta"></span></div>
         <div class="table-wrap"><table><thead><tr><th scope="col">Producto</th><th scope="col">Categoría</th><th scope="col">Precio</th><th scope="col">Estado</th><th scope="col">Porciones</th><th scope="col"><span class="sr-only">Acciones</span></th></tr></thead><tbody id="tabla-productos"></tbody></table></div>
@@ -122,7 +119,7 @@
     </section>
 
     <section id="module-inventario" hidden>
-      <div class="section-head"><div><h2>Existencias de ingredientes</h2><p>Consulta el stock y registra reposiciones o ajustes por conteo.</p></div><button class="primary" id="nuevo-insumo" type="button"><svg aria-hidden="true"><use href="#i-plus"/></svg> Nuevo insumo</button></div>
+      <div class="section-head"><div><h2>Existencias de ingredientes</h2><p>Consulta el stock y registra reposiciones o ajustes por conteo.</p></div><button class="primary" id="nuevo-insumo" type="button" {% if 'inventario.mover' not in permisos %}hidden{% endif %}><svg aria-hidden="true"><use href="#i-plus"/></svg> Nuevo insumo</button></div>
       <div class="surface">
         <div class="table-tools inventory-tools"><label class="search"><svg aria-hidden="true"><use href="#i-buscar"/></svg><span class="sr-only">Buscar insumo</span><input id="buscar-insumo" type="search" placeholder="Buscar insumo…" autocomplete="off"></label><label class="checkbox"><input id="filtrar-bajo" type="checkbox"> Solo stock bajo</label><span class="muted" id="stock-cuenta" role="status"></span></div>
         <div class="table-wrap"><table><thead><tr><th scope="col">Insumo</th><th scope="col">Existencia</th><th scope="col">Mínimo</th><th scope="col">Estado</th><th scope="col"><span class="sr-only">Acciones</span></th></tr></thead><tbody id="tabla-insumos"></tbody></table></div>
@@ -156,6 +153,12 @@
         <h3>Preferencias de cobro</h3>
         <label>Medio de pago predeterminado<select name="pago_predeterminado">{% for codigo, etiqueta in metodos %}<option value="{{ codigo }}" {% if config.pago_predeterminado == codigo %}selected{% endif %}>{{ etiqueta }}</option>{% endfor %}</select></label>
         <label class="checkbox"><input name="impresion_automatica" type="checkbox" {% if config.impresion_automatica %}checked{% endif %}><span>Registrar impresión simulada al cobrar</span></label>
+        <h3>Controles</h3>
+        <label>Descuento máximo sin autorización (%)<input name="descuento_maximo" type="number" min="0" max="100" step="1" value="{{ config.descuento_maximo }}" required></label>
+        <p class="muted">Un descuento mayor necesita el usuario y la clave o PIN de una persona de Supervisión.</p>
+        <h3>Comprobante</h3>
+        <label>Aviso de privacidad<textarea name="aviso_privacidad" maxlength="600" rows="4">{{ config.aviso_privacidad }}</textarea></label>
+        <p class="muted">Se imprime en los comprobantes con datos del cliente. Cada comprobante conserva el texto vigente al cobrar.</p>
         <div class="form-actions"><button class="primary" type="submit">Guardar ajustes</button><p id="ajustes-estado" class="notice" role="status" hidden></p></div>
       </form>
     </section>
@@ -206,12 +209,23 @@
     <div class="form-actions"><button class="secondary" id="cancelar-insumo" type="button">Cancelar</button><button class="primary" type="submit">Guardar</button></div>
   </form>
 </dialog>
+<dialog id="autorizacion-modal" aria-labelledby="autorizacion-titulo">
+  <form id="autorizacion-form">
+    <div class="dialog-head"><h2 id="autorizacion-titulo">Autorización requerida</h2><button class="icon-button" id="cerrar-autorizacion" type="button" aria-label="Cerrar"><svg aria-hidden="true"><use href="#i-cerrar"/></svg></button></div>
+    <p id="autorizacion-motivo"></p>
+    <p class="muted">Una persona con permiso, distinta de quien opera, debe ingresar su usuario y su clave o PIN. Queda registrado en la auditoría.</p>
+    <label>Usuario que autoriza<input name="usuario" maxlength="50" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+    <label>Clave o PIN<input name="clave" type="password" maxlength="128" autocomplete="off" required></label>
+    <div class="form-actions"><button class="secondary" id="cancelar-autorizacion" type="button">Cancelar</button><button class="primary" type="submit">Autorizar</button></div>
+  </form>
+</dialog>
 <div class="toast" id="toast" role="status" hidden></div>
 {{ productos|json_script:'catalogo-json' }}
 {{ insumos|json_script:'insumos-json' }}
 {{ config_json|json_script:'config-json' }}
 {{ borrador|json_script:'borrador-json' }}
-<script defer src="{% static 'caja/caja.js' %}?v=moccacream"></script>
+{{ permisos_lista|json_script:'permisos-json' }}
+<script defer src="{% static 'caja/caja.js' %}?v=clientes-2"></script>
 <script defer src="{% static 'caja/tablet.js' %}"></script>
 </body>
 </html>

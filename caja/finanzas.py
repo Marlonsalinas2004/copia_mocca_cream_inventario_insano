@@ -14,8 +14,9 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from .caja_diaria import ACCIONES_CAJA, leer_fecha, operar_caja, resumen_jornada, turnos_jornada
-from .models import CierreDiario, ComprobanteElectronico, MovimientoCaja, Operador, Pago, Venta
+from .models import CierreDiario, ComprobanteElectronico, MovimientoCaja, Pago, Venta
 from .operaciones import ErrorOperacion, contexto, redondear, saldo_caja, sesion_abierta
+from .permisos import AutorizacionInvalida, RequiereAutorizacion, SinPermiso, denegar, requiere, resolver_autorizante
 
 
 PERIODOS = [('diario', 'Día'), ('semanal', 'Semana'), ('mensual', 'Mes'), ('anual', 'Año')]
@@ -139,12 +140,16 @@ def panel_caja(ctx, fecha, hoy, abierta):
 
 @never_cache
 @require_http_methods(['GET', 'POST'])
+@requiere('caja.turno', 'reportes.ver')
 def finanzas(request):
     ctx = contexto(request)
     vista = 'reportes' if request.GET.get('vista') == 'reportes' and request.method == 'GET' else 'caja'
+    if vista == 'caja' and not ctx.puede('caja.turno'):
+        vista = 'reportes'
+    if vista == 'reportes' and not ctx.puede('reportes.ver'):
+        return denegar(request, 'Los reportes de ventas están disponibles para Supervisión y Administración.', 'reportes.ver')
     hoy = timezone.localdate()
-    if not ctx.puede(Operador.Rol.CAJA):
-        return render(request, 'finanzas.html', {'ctx': ctx, 'restringido': True}, status=403)
+    requiere_autorizacion = ''
     abierta = sesion_abierta(ctx.punto) if vista == 'caja' else None
     defecto = abierta.fecha_operativa if abierta and abierta.fecha_operativa < hoy else hoy
     fecha = defecto
@@ -162,10 +167,12 @@ def finanzas(request):
         accion = request.POST.get('accion')
         if accion in ACCIONES_CAJA:
             try:
-                fecha_operada = operar_caja(ctx, request.POST, accion)
+                autorizante = resolver_autorizante(ctx, request.POST)
+                fecha_operada = operar_caja(ctx, request.POST, accion, autorizante)
                 return redirect(url_finanzas(fecha=fecha_operada, listo=accion))
-            except ErrorOperacion as exc:
+            except (ErrorOperacion, SinPermiso, AutorizacionInvalida) as exc:
                 mensaje_error = str(exc)
+                requiere_autorizacion = accion if isinstance(exc, (RequiereAutorizacion, AutorizacionInvalida)) else ''
         else:
             mensaje_error = 'Elige una operación de caja válida.'
     periodo = request.GET.get('periodo', 'semanal')
@@ -173,4 +180,5 @@ def finanzas(request):
         periodo = 'semanal'
     datos = panel_reportes(ctx, fecha, periodo, hoy) if vista == 'reportes' else panel_caja(ctx, fecha, hoy, abierta)
     return render(request, 'finanzas.html', {'ctx': ctx, 'vista': vista, 'hoy': hoy, 'fecha': fecha, 'error': mensaje_error,
+                                            'requiere_autorizacion': requiere_autorizacion,
                                             'mensaje': MENSAJES.get(request.GET.get('listo'), ''), **datos})

@@ -1,0 +1,40 @@
+/* Ingreso, cambio de clave, barra de sesión y autorizaciones. */
+.acceso { display: grid; justify-items: center; gap: 18px; padding: 32px 16px 48px; }
+.acceso-marca { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; }
+.acceso-panel { display: grid; gap: 14px; width: min(100%, 440px); padding: 24px; }
+.acceso-panel h1 { font-size: 1.35rem; letter-spacing: -.02em; }
+.acceso-panel h2 { font-size: 1.15rem; }
+.acceso-panel label, .autorizacion-campos label { display: grid; gap: 4px; font-size: .9rem; font-weight: 650; }
+.acceso-panel input, .acceso-panel select, .autorizacion-campos input {
+  min-height: 44px; width: 100%; padding: 8px 10px; border: 1px solid var(--field-line); border-radius: 9px; background: var(--white);
+}
+.acceso-panel small { font-weight: 400; }
+.acceso-panel pre { margin: 0; padding: 10px; overflow-x: auto; border-radius: 9px; background: var(--wash); }
+.campo-error { color: #94273e; font-size: .85rem; font-weight: 600; }
+
+.header-icon { border-radius: 12px; }
+.sesion-barra { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.sesion-operador { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sesion-operador > span:last-child { display: grid; line-height: 1.25; }
+.sesion-operador strong { font-size: .9rem; }
+.sesion-operador small { color: var(--muted); font-size: .78rem; }
+.sesion-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.sesion-acciones .text-button { margin-left: 0; }
+
+.autorizacion { display: grid; gap: 10px; padding: 12px; border: 1px dashed var(--accent-line); border-radius: 10px; background: var(--wash); }
+.autorizacion > p { font-size: .87rem; }
+.autorizacion-campos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.permisos-roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.permisos-roles ul { margin: 6px 0 0; padding-inline-start: 1.1em; font-size: .87rem; }
+.auditoria-filtros { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.auditoria-filtros label { display: grid; gap: 4px; font-size: .9rem; font-weight: 650; }
+.auditoria-filtros input, .auditoria-filtros select { min-height: 41px; padding: 7px 10px; border: 1px solid var(--field-line); border-radius: 9px; background: var(--white); }
+
+@media (max-width: 560px) {
+  .acceso { padding-top: 20px; }
+  .acceso-panel { padding: 18px; }
+  .autorizacion-campos { grid-template-columns: 1fr; }
+  .sesion-operador small { display: none; }
+}
+
+.config-form textarea { width: 100%; min-height: 96px; padding: 8px 10px; border: 1px solid var(--field-line); border-radius: 9px; background: var(--white); font: inherit; resize: vertical; }

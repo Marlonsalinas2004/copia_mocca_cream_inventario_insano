@@ -6,9 +6,10 @@ from django.utils import timezone
 
 from .inventario import mover_stock, saldos_local
 from .models import (
-    Configuracion, Detalle, DetalleOpcion, Factura, Impresion, MetodoPago, Opcion, Operador,
+    Configuracion, Detalle, DetalleOpcion, Factura, Impresion, MetodoPago, Opcion,
     Producto, TipoMovimiento, TipoProducto, Venta,
 )
+from .permisos import Autorizacion, auditar
 from .operaciones import (
     ErrorOperacion, contexto, emitir, guardar_cliente, redondear, registrar_pagos, sesion_abierta,
     validar_comprador, validar_pagos,
@@ -162,10 +163,9 @@ def calcular_importes(lineas, descuento):
 
 
 @transaction.atomic
-def confirmar_venta(request, token, metodo, pedido, cotizacion, datos):
+def confirmar_venta(request, token, metodo, pedido, cotizacion, datos, autorizante=None):
     ctx = contexto(request)
-    if not ctx.puede(Operador.Rol.CAJA):
-        raise PermissionError('Tu rol no permite registrar ventas.')
+    Autorizacion(ctx).exigir('venta.cobrar')
     anterior = Venta.objects.filter(token=token).first()
     if anterior and anterior.empresa_id != ctx.empresa.pk:
         raise ErrorOperacion('La operación pertenece a otra empresa.')
@@ -183,6 +183,12 @@ def confirmar_venta(request, token, metodo, pedido, cotizacion, datos):
     if any(type(valor) is not int or not 0 <= valor <= 999999999 for valor in (descuento, propina)):
         raise ValueError('Revisa el descuento y la propina.')
     neto, subtotal_0, subtotal_iva, iva, importes = calcular_importes(lineas, descuento)
+    config = Configuracion.objects.filter(pk=1).first() or Configuracion()
+    bruto = neto + descuento
+    autoriza_descuento = None
+    if descuento and descuento * 100 > bruto * config.descuento_maximo:
+        autoriza_descuento = Autorizacion(ctx, autorizante).exigir(
+            'venta.descuento_alto', motivo=f'Un descuento mayor al {config.descuento_maximo} % requiere la autorización de Supervisión.')
     total = neto + propina
     if cotizacion is not None and cotizacion != total:
         raise ErrorOperacion('El precio cambió. Revisa el total y vuelve a cobrar.')
@@ -212,8 +218,12 @@ def confirmar_venta(request, token, metodo, pedido, cotizacion, datos):
         for pk, uso in consumo.items():
             mover_stock(ctx, insumos[pk], -uso, TipoMovimiento.VENTA, venta=venta, detalle=detalle)
     registrar_pagos(venta, pagos)
-    factura = Factura.objects.create(venta=venta, negocio=str(ctx.empresa), terminal=ctx.punto.descripcion)
-    config = Configuracion.objects.filter(pk=1).first() or Configuracion()
+    factura = Factura.objects.create(venta=venta, negocio=str(ctx.empresa), terminal=ctx.punto.descripcion,
+                                     aviso_privacidad=config.aviso_privacidad if comprador else '')
+    if autoriza_descuento is not None:
+        porcentaje = round(descuento * 100 / bruto, 1) if bruto else 0
+        auditar('venta.descuento', f'Descuento de {porcentaje} % en la venta #{venta.pk:06d} (límite {config.descuento_maximo} %).',
+                ctx, autorizado_por=autoriza_descuento, venta=venta.pk, descuento=descuento, bruto=bruto)
     if config.impresion_automatica:
         Impresion.objects.create(factura=factura)
     emitir(venta)

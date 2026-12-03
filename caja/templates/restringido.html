@@ -1,0 +1,27 @@
+{% load static %}<!doctype html>
+<html lang="es-EC">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#47291f">
+  <title>Acceso restringido | MoccaCream</title>
+  <link rel="icon" type="image/png" href="{% static 'caja/moccacream-icon.png' %}">
+  <link rel="stylesheet" href="{% static 'caja/caja.css' %}?v=moccacream-crema">
+  <link rel="stylesheet" href="{% static 'caja/acceso.css' %}?v=permisos-1">
+</head>
+<body>
+{% include 'iconos.html' %}
+<header class="topbar gestion-top">
+  <div class="topbar-heading"><img class="header-icon" src="{% static 'caja/moccacream-icon.png' %}" width="44" height="44" alt=""><h1>Acceso restringido</h1></div>
+  <div class="top-meta">{% include '_sesion.html' %}</div>
+</header>
+<main class="acceso">
+  <section class="surface acceso-panel" role="alert">
+    <h2>No tienes acceso a esta área</h2>
+    <p>{{ mensaje }}</p>
+    <p class="muted">Si necesitas hacer esta tarea, pide a una persona de Supervisión o Administración que ingrese, o que te asigne el permiso.</p>
+    <div class="form-actions"><a class="primary" href="{{ inicio }}">Volver a mi inicio</a></div>
+  </section>
+</main>
+</body>
+</html>

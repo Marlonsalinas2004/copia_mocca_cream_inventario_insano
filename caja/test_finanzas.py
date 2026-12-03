@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 from django.test import TestCase
 from django.utils import timezone
 
+from .apoyo_pruebas import ingresar
 from .finanzas import limites_periodo
 from .models import (
     CierreDiario, ComprobanteElectronico, FormaPago, Local, MovimientoCaja, Pago,
@@ -18,6 +19,7 @@ class FinanzasTest(TestCase):
         self.punto = PuntoEmision.objects.get(pk=1)
         self.turno = SesionCaja.objects.get(punto=self.punto, fecha_cierre__isnull=True)
         self.hoy = timezone.localdate()
+        ingresar(self.client, 'demo')
 
     def operar(self, accion, fecha=None, **datos):
         return self.client.post('/finanzas/', {'accion': accion, 'fecha_operativa': fecha or self.hoy, **datos})
@@ -34,17 +36,19 @@ class FinanzasTest(TestCase):
         self.assertEqual(self.operar('cerrar', sesion=self.turno.pk, monto='15').status_code, 302)
         self.assertEqual(self.operar('abrir', monto='10').status_code, 302)
 
-        pagos = [{'forma': 'efectivo', 'valor': 100}, {'forma': 'tarjeta', 'valor': 50}]
-        venta = self.cobrar(pagos=pagos, recibido=200).json()
-        self.assertEqual(venta['cambio'], 100)
-        self.assertEqual(MovimientoCaja.objects.get(venta_id=venta['venta']).monto, 100)
+        pagos = [{'forma': 'efectivo', 'valor': 100}, {'forma': 'transferencia', 'valor': 50}]
+        self.assertContains(self.cobrar(pagos=pagos, recibido=200), 'un solo medio de pago', status_code=409)
+        self.assertEqual(self.cobrar(pago='tarjeta').status_code, 409)
+        venta = self.cobrar(recibido=200).json()
+        self.assertEqual(venta['cambio'], 50)
+        self.assertEqual(MovimientoCaja.objects.get(venta_id=venta['venta']).monto, 150)
         turno_nuevo = SesionCaja.objects.get(punto=self.punto, fecha_cierre__isnull=True)
-        respuesta = self.operar('cerrar_dia', sesion=turno_nuevo.pk, monto='11.25')
+        respuesta = self.operar('cerrar_dia', sesion=turno_nuevo.pk, monto='11.75')
         self.assertEqual(respuesta.status_code, 302)
         cierre = CierreDiario.objects.get(punto=self.punto, fecha=self.hoy)
-        self.assertEqual(cierre.balance, {'fondo': 1000, 'contado': 2625, 'diferencia': -25,
-                                          'venta': 250, 'ingreso': 2000, 'retiro': -500, 'gasto': -100,
-                                          'devolucion': 0, 'turnos': 2, 'esperado': 2650})
+        self.assertEqual(cierre.balance, {'fondo': 1000, 'contado': 2675, 'diferencia': -25,
+                                          'venta': 300, 'ingreso': 2000, 'retiro': -500, 'gasto': -100,
+                                          'devolucion': 0, 'turnos': 2, 'esperado': 2700})
         pantalla = self.client.get(respuesta.url)
         self.assertContains(pantalla, 'Jornada cerrada')
         self.assertContains(pantalla, '-$0,25')

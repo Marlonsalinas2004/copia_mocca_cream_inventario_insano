@@ -24,6 +24,7 @@
     .total, .fila { display: flex; justify-content: space-between; gap: 8px; }
     .total { font-weight: 750; font-size: 18px; }
     .demo { margin-top: 12px; font-weight: 750; }
+    .aviso { font-size: 11px; line-height: 1.4; color: #6b5549; text-align: justify; }
     .acciones { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 14px; }
     button, a { padding: 8px 12px; border-radius: 8px; font: inherit; font-weight: 650; }
     button { border: 1px solid #a64010; background: #a64010; color: white; cursor: pointer; }
@@ -35,7 +36,8 @@
       body { padding: 0; background: white; color: black; font-size: 10pt; }
       main { max-width: 72mm; padding: 0; border: 0; border-radius: 0; }
       .receipt-logo { width: 52mm; filter: grayscale(1) brightness(1.2) contrast(4) invert(1); }
-      header p, td small { color: black; }
+      header p, td small, .aviso { color: black; }
+      .aviso { font-size: 7.5pt; }
       .acciones, #estado { display: none; }
     }
   </style>
@@ -72,6 +74,7 @@
     {% if recibido != None %}<p class="fila"><span>Efectivo recibido</span><span>${{ recibido }}</span></p><p class="fila"><span>Cambio</span><span>${{ cambio }}</span></p>{% endif %}
     <p class="demo">SIN VALIDEZ TRIBUTARIA</p>
   </section>
+  {% if aviso_privacidad %}<section aria-label="Aviso de privacidad"><p class="aviso">{{ aviso_privacidad }}</p></section>{% endif %}
 </main>
 <form class="acciones" method="post" action="{% url 'imprimir' venta.token %}">
   {% csrf_token %}

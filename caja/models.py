@@ -151,11 +151,18 @@ class MovimientoInventario(models.Model):
     costo_unitario = models.DecimalField(max_digits=12, decimal_places=4, default=0)
 
 
+AVISO_PRIVACIDAD = ('Aviso de privacidad: usamos tu identificación, nombre y datos de contacto solo para emitir y enviarte '
+                    'tus comprobantes y cumplir obligaciones tributarias, conforme a la Ley Orgánica de Protección de Datos '
+                    'Personales. Puedes pedir en el local acceder a tus datos, corregirlos o eliminarlos.')
+
+
 class Factura(models.Model):
     venta = models.OneToOneField(Venta, related_name='factura', on_delete=models.PROTECT)
     estado_sri = models.CharField(max_length=20, default='simulado')
     negocio = models.CharField(max_length=80, default='Heladería de ejemplo')
     terminal = models.CharField(max_length=40, default='Caja principal')
+    # Copia del aviso vigente al cobrar, como el nombre del negocio: el comprobante no cambia si luego se edita el aviso.
+    aviso_privacidad = models.TextField(blank=True)
 
 
 class Impresion(models.Model):
@@ -169,6 +176,11 @@ class Configuracion(models.Model):
     terminal = models.CharField(max_length=40, default='Caja principal')
     pago_predeterminado = models.CharField(max_length=16, default=MetodoPago.EFECTIVO)
     impresion_automatica = models.BooleanField(default=True)
+    aviso_privacidad = models.TextField(max_length=600, default=AVISO_PRIVACIDAD, blank=True,
+                                        verbose_name='aviso de privacidad del comprobante')
+    descuento_maximo = models.PositiveSmallIntegerField(
+        default=10, verbose_name='descuento sin autorización (%)',
+        help_text='Un descuento mayor a este porcentaje requiere la autorización de Supervisión.')
 
 
 class Empresa(models.Model):
@@ -218,6 +230,7 @@ class PuntoEmision(models.Model):
 class Operador(models.Model):
     class Rol(models.TextChoices):
         ADMIN = 'admin', 'Administración'
+        SUPERVISOR = 'supervisor', 'Supervisión'
         CAJA = 'caja', 'Caja'
         BODEGA = 'bodega', 'Bodega'
 
@@ -226,11 +239,25 @@ class Operador(models.Model):
     usuario = models.CharField(max_length=50, unique=True)
     nombre = models.CharField(max_length=80)
     clave_hash = models.CharField(max_length=128, blank=True, editable=False)
-    rol = models.CharField(max_length=10, choices=Rol.choices)
+    rol = models.CharField(max_length=10, choices=Rol.choices, default=Rol.CAJA)
     activo = models.BooleanField(default=True)
+    pin_hash = models.CharField(max_length=128, blank=True, editable=False)
+    debe_cambiar_clave = models.BooleanField(default=False, verbose_name='debe cambiar la clave al ingresar')
+    intentos_fallidos = models.PositiveSmallIntegerField(default=0, editable=False)
+    bloqueado_hasta = models.DateTimeField(null=True, blank=True, editable=False)
+    ultimo_acceso = models.DateTimeField(null=True, blank=True, editable=False, verbose_name='último acceso')
+    version_sesion = models.PositiveIntegerField(default=1, editable=False)
 
     def __str__(self):
         return self.nombre
+
+    @property
+    def tiene_credencial(self):
+        return bool(self.clave_hash or self.pin_hash)
+
+    def puede_trabajar_en(self, punto):
+        return (self.activo and punto.activo and punto.local.activo and punto.local.empresa_id == self.empresa_id
+                and (not self.local_id or self.local_id == punto.local_id))
 
 
 class Categoria(models.Model):
@@ -503,3 +530,38 @@ class ComprobanteElectronico(models.Model):
     @property
     def numero(self):
         return f'{self.punto.local.codigo}-{self.punto.codigo}-{self.secuencial:09d}'
+
+
+class RegistroAuditoriaQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        raise PermissionError('La bitácora de auditoría no admite modificaciones.')
+
+    def delete(self):
+        raise PermissionError('La bitácora de auditoría no admite borrados.')
+
+
+class RegistroAuditoria(models.Model):
+    """Bitácora de solo escritura: quién hizo qué, cuándo, desde dónde y quién lo autorizó."""
+    fecha = models.DateTimeField(auto_now_add=True, db_index=True)
+    empresa = models.ForeignKey(Empresa, null=True, blank=True, on_delete=models.PROTECT)
+    local = models.ForeignKey(Local, null=True, blank=True, on_delete=models.PROTECT)
+    punto = models.ForeignKey(PuntoEmision, null=True, blank=True, on_delete=models.PROTECT)
+    operador = models.ForeignKey(Operador, null=True, blank=True, on_delete=models.PROTECT, related_name='acciones_auditadas')
+    autorizado_por = models.ForeignKey(Operador, null=True, blank=True, on_delete=models.PROTECT, related_name='autorizaciones')
+    accion = models.CharField(max_length=40, db_index=True)
+    descripcion = models.CharField(max_length=300)
+    datos = models.JSONField(default=dict, blank=True)
+    ip = models.GenericIPAddressField(null=True, blank=True)
+
+    objects = RegistroAuditoriaQuerySet.as_manager()
+
+    class Meta:
+        ordering = ['-pk']
+
+    def save(self, *args, **kwargs):
+        if self.pk is not None:
+            raise PermissionError('La bitácora de auditoría no admite modificaciones.')
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise PermissionError('La bitácora de auditoría no admite borrados.')

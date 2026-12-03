@@ -7,9 +7,10 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
 
-from .models import Insumo, MovimientoInventario, Operador, StockLocal, TipoMovimiento, UnidadMedida
+from .models import Insumo, MovimientoInventario, StockLocal, TipoMovimiento, UnidadMedida
 from .operaciones import ErrorOperacion, contexto
-from .peticiones import datos_json, error
+from .peticiones import datos_json, error, error_permiso
+from .permisos import Autorizacion, AutorizacionInvalida, SinPermiso, auditar, requiere, resolver_autorizante
 
 
 MAX_EXISTENCIA = 100_000_000
@@ -90,11 +91,12 @@ def mover_stock(ctx, insumo, diferencia, tipo, **referencias):
 
 @never_cache
 @require_http_methods(['GET', 'POST'])
+@requiere('inventario.ver')
 def inventario(request):
     ctx = contexto(request)
     if request.method == 'GET':
         return JsonResponse({'insumos': existencias(ctx), 'movimientos': movimientos_recientes(ctx)})
-    if not ctx.puede(Operador.Rol.BODEGA):
+    if not ctx.puede('inventario.mover'):
         return error('Tu rol no permite modificar el inventario.', status=403)
     return crear_insumo(request, ctx)
 
@@ -114,20 +116,30 @@ def crear_insumo(request, ctx):
     insumo = Insumo.objects.create(empresa=ctx.empresa, nombre=datos['nombre'], medida=medida,
                                    unidad=medida.abreviatura, minimo=datos['minimo'])
     saldo = mover_stock(ctx, insumo, datos['existencia'], TipoMovimiento.APERTURA)
+    auditar('inventario.crear', f'Insumo {insumo.nombre} creado con {saldo} {insumo.unidad}.', ctx, insumo=insumo.pk, saldo=str(saldo))
     return JsonResponse(datos_insumo(insumo, saldo))
 
 
 @require_POST
-@transaction.atomic
+@requiere('inventario.mover', 'inventario.ajuste')
 def actualizar_insumo(request, pk):
     ctx = contexto(request)
-    if not ctx.puede(Operador.Rol.BODEGA):
-        return error('Tu rol no permite modificar el inventario.', status=403)
     insumo = get_object_or_404(Insumo, pk=pk, empresa=ctx.empresa, activo=True)
     try:
-        formulario = FormularioMovimiento(datos_json(request))
+        entrada = datos_json(request)
+        formulario = FormularioMovimiento(entrada)
     except ValueError:
         return error('Revisa los datos del movimiento.')
+    try:
+        autorizante = resolver_autorizante(ctx, entrada)
+        return registrar_movimiento(ctx, insumo, formulario, autorizante)
+    except (SinPermiso, AutorizacionInvalida) as exc:
+        return error_permiso(exc)
+
+
+@transaction.atomic
+def registrar_movimiento(ctx, insumo, formulario, autorizante):
+    pk = insumo.pk
     if not formulario.is_valid():
         return error('Ingresa cantidades válidas para el movimiento y el mínimo.')
     datos = formulario.cleaned_data
@@ -138,7 +150,16 @@ def actualizar_insumo(request, pk):
     diferencia = diferencias[operacion]() if operacion in diferencias else 0
     if not 0 <= anterior + diferencia <= MAX_EXISTENCIA:
         return error('El movimiento supera la existencia disponible o el máximo permitido.')
+    permiso = 'inventario.ajuste' if operacion in (TipoMovimiento.AJUSTE, TipoMovimiento.MERMA) else 'inventario.mover'
+    responsable = Autorizacion(ctx, autorizante).exigir(
+        permiso, motivo='Las mermas y los ajustes por conteo requieren la autorización de Supervisión.'
+        if permiso == 'inventario.ajuste' else None)
+    minimo_anterior = insumo.minimo
     insumo.minimo = datos['minimo']
     insumo.save(update_fields=['minimo'])
     saldo = mover_stock(ctx, insumo, diferencia, operacion)
+    etiqueta = dict(FormularioMovimiento.base_fields['operacion'].choices)[operacion]
+    auditar(f'inventario.{operacion}', f'{etiqueta} de {insumo.nombre}: {diferencia:+} {insumo.unidad}, saldo {saldo}.', ctx,
+            autorizado_por=responsable, insumo=insumo.pk, diferencia=str(diferencia), saldo=str(saldo),
+            minimo_anterior=str(minimo_anterior), minimo=str(insumo.minimo))
     return JsonResponse(datos_insumo(insumo, saldo))

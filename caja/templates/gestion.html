@@ -6,6 +6,7 @@
   <title>Gestión | {{ ctx.empresa }}</title>
   <link rel="stylesheet" href="{% static 'caja/caja.css' %}?v=moccacream-crema">
   <link rel="stylesheet" href="{% static 'caja/tablet.css' %}?v=moccacream-crema">
+  <link rel="stylesheet" href="{% static 'caja/acceso.css' %}?v=permisos-1">
   <meta name="theme-color" content="#47291f">
   <link rel="icon" type="image/png" href="{% static 'caja/moccacream-icon.png' %}">
 </head>
@@ -17,7 +18,7 @@
     {% if nombre_empresa == 'MoccaCream' %}<img class="header-icon" src="{% static 'caja/moccacream-icon.png' %}" width="44" height="44" alt="">{% endif %}
     <div><h1>Gestión de {{ ctx.empresa }}</h1><p class="muted">{{ ctx.local.nombre }} · {{ ctx.punto.descripcion }} · {{ ctx.operador.nombre }}</p></div>
   </div>
-  <div class="top-meta"><span class="demo-badge"><i></i> Modo demo</span><a class="secondary" href="{% url 'finanzas' %}">Finanzas</a><a class="secondary" href="{% url 'caja' %}">Ir a la caja</a></div>
+  <div class="top-meta"><span class="demo-badge"><i></i> Modo demo</span>{% if 'caja.turno' in permisos or 'reportes.ver' in permisos %}<a class="secondary" href="{% url 'finanzas' %}">Finanzas</a>{% endif %}<a class="secondary" href="{% url 'caja' %}">Ir a la caja</a>{% include '_sesion.html' %}</div>
 </header>
 <main class="gestion">
   <nav class="gestion-tabs" aria-label="Áreas de gestión">
@@ -26,10 +27,9 @@
   {% if mensaje %}<p class="notice" role="status">{{ mensaje }}</p>{% endif %}
   {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
 
-  {% if seccion == 'organizacion' %}
+  {% if seccion == 'organizacion' and not catalogo %}
   <section class="surface gestion-box">
-    <div class="section-head"><div><h2>Punto de trabajo</h2><p>Cambia de local, punto de emisión u operador de demostración.</p></div></div>
-    <form method="post" class="gestion-form compact-form">{% csrf_token %}<input type="hidden" name="accion" value="contexto">{{ cambio.as_div }}<button class="primary" type="submit">Usar este punto</button></form>
+    <div class="section-head"><div><h2>Punto de trabajo</h2><p>Trabajas en {{ ctx.punto }} como {{ ctx.operador.nombre }}. Para cambiar de punto o de persona, usa <strong>Cambiar operador</strong>: cada quien ingresa con su clave o PIN.</p></div></div>
   </section>
   {% endif %}
 
@@ -42,16 +42,17 @@
   {% if catalogo %}
   <section class="surface gestion-box">
     <div class="section-head"><div><h2>{{ catalogo.nombre }}</h2></div>{% if objeto %}<a class="secondary" href="?seccion={{ seccion }}&amp;recurso={{ recurso }}">Nuevo registro</a>{% endif %}</div>
+    {% if catalogo.aviso %}<p class="notice error" role="status">{{ catalogo.aviso }}</p>{% endif %}
+    {% if catalogo.roles %}<details><summary>¿Qué puede hacer cada rol?</summary><div class="permisos-roles">{% for rol, lista in catalogo.roles %}<div><strong>{{ rol }}</strong><ul>{% for permiso in lista %}<li>{{ permiso }}</li>{% endfor %}</ul></div>{% endfor %}</div><p class="muted">Caja y Bodega pueden completar mermas, ajustes, retiros, cierres con diferencia, descuentos altos y anulaciones si una persona de Supervisión los autoriza con su clave o PIN.</p></details>{% endif %}
     <form method="post" class="gestion-form">{% csrf_token %}<input type="hidden" name="accion" value="catalogo">{{ catalogo.form.as_div }}<div><button class="primary" type="submit">{% if objeto %}Guardar cambios{% else %}Crear registro{% endif %}</button></div></form>
     <div class="table-wrap"><table><thead><tr>{% for cabecera in catalogo.cabeceras %}<th scope="col">{{ cabecera }}</th>{% endfor %}<th scope="col">Acciones</th></tr></thead><tbody>
-      {% for pk, celdas in catalogo.filas %}<tr>{% for celda in celdas %}<td>{{ celda }}</td>{% endfor %}<td><a class="secondary" href="?seccion={{ seccion }}&amp;recurso={{ recurso }}&amp;editar={{ pk }}">Editar</a></td></tr>{% empty %}<tr><td class="table-empty" colspan="6">Aún no hay registros.</td></tr>{% endfor %}
+      {% for pk, celdas in catalogo.filas %}<tr>{% for celda in celdas %}<td>{{ celda }}</td>{% endfor %}<td><a class="secondary" href="?seccion={{ seccion }}&amp;recurso={{ recurso }}&amp;editar={{ pk }}">Editar</a></td></tr>{% empty %}<tr><td class="table-empty" colspan="{{ catalogo.cabeceras|length|add:1 }}">Aún no hay registros.</td></tr>{% endfor %}
     </tbody></table></div>
     {% if catalogo.pagina.paginator.num_pages > 1 %}<div class="form-actions pagination">{% if catalogo.pagina.has_previous %}<a class="secondary" href="?seccion={{ seccion }}&amp;recurso={{ recurso }}&amp;pagina={{ catalogo.pagina.previous_page_number }}">Anterior</a>{% endif %}<span>Página {{ catalogo.pagina.number }} de {{ catalogo.pagina.paginator.num_pages }}</span>{% if catalogo.pagina.has_next %}<a class="secondary" href="?seccion={{ seccion }}&amp;recurso={{ recurso }}&amp;pagina={{ catalogo.pagina.next_page_number }}">Siguiente</a>{% endif %}</div>{% endif %}
   </section>
   {% endif %}
 
   {% if seccion == 'compras' %}
-    {% if puede_bodega %}
     <section class="surface gestion-box">
       <div class="section-head"><div><h2>Registrar compra</h2><p>Las cantidades ingresan al inventario de {{ ctx.local.nombre }}.</p></div></div>
       <form method="post" class="gestion-form" id="compra-form">{% csrf_token %}<input type="hidden" name="accion" value="compra">{{ compra.as_div }}
@@ -61,33 +62,83 @@
         <div><button class="primary" type="submit">Registrar compra</button></div>
       </form>
     </section>
-    <section class="surface gestion-box"><h2>Compras recientes</h2><div class="table-wrap"><table><thead><tr><th>Factura</th><th>Proveedor</th><th>Fecha</th><th>Detalle</th><th>Subtotal</th><th>IVA</th><th>Total</th></tr></thead><tbody>
-      {% for registro in compras %}<tr><th scope="row">{{ registro.numero_factura }}</th><td>{{ registro.proveedor }}</td><td>{{ registro.fecha|date:'d/m/Y' }}</td><td><details><summary>Ver insumos</summary><ul>{% for linea in registro.detalles.all %}<li>{{ linea.insumo }} · {{ linea.cantidad }} {{ linea.insumo.unidad }} · {{ linea.subtotal|usd }}</li>{% endfor %}</ul></details></td><td>{{ registro.subtotal|usd }}</td><td>{{ registro.iva|usd }}</td><td>{{ registro.total|usd }}</td></tr>{% empty %}<tr><td class="table-empty" colspan="7">Todavía no hay compras registradas en este local.</td></tr>{% endfor %}
+    <section class="surface gestion-box"><h2>Compras recientes</h2>{% if not ver_costos %}<p class="muted">Los costos y totales de compra solo los ve Administración.</p>{% endif %}<div class="table-wrap"><table><thead><tr><th>Factura</th><th>Proveedor</th><th>Fecha</th><th>Detalle</th>{% if ver_costos %}<th>Subtotal</th><th>IVA</th><th>Total</th>{% endif %}</tr></thead><tbody>
+      {% for registro in compras %}<tr><th scope="row">{{ registro.numero_factura }}</th><td>{{ registro.proveedor }}</td><td>{{ registro.fecha|date:'d/m/Y' }}</td><td><details><summary>Ver insumos</summary><ul>{% for linea in registro.detalles.all %}<li>{{ linea.insumo }} · {{ linea.cantidad }} {{ linea.insumo.unidad }}{% if ver_costos %} · {{ linea.subtotal|usd }}{% endif %}</li>{% endfor %}</ul></details></td>{% if ver_costos %}<td>{{ registro.subtotal|usd }}</td><td>{{ registro.iva|usd }}</td><td>{{ registro.total|usd }}</td>{% endif %}</tr>{% empty %}<tr><td class="table-empty" colspan="{% if ver_costos %}7{% else %}4{% endif %}">Todavía no hay compras registradas en este local.</td></tr>{% endfor %}
     </tbody></table></div></section>
-    {% else %}<p class="notice error">Esta área está disponible para Bodega o Administración.</p>{% endif %}
   {% endif %}
 
   {% if seccion == 'pedidos' %}
-    {% if puede_caja %}<section class="surface gestion-box"><h2>Borradores de este punto</h2><div class="table-wrap"><table><thead><tr><th>Pedido</th><th>Fecha</th><th>Total estimado</th><th>Acciones</th></tr></thead><tbody>
+    <section class="surface gestion-box"><h2>Borradores de este punto</h2><div class="table-wrap"><table><thead><tr><th>Pedido</th><th>Fecha</th><th>Total estimado</th><th>Acciones</th></tr></thead><tbody>
       {% for borrador in borradores %}<tr><th scope="row">#{{ borrador.pk|stringformat:'06d' }}</th><td>{{ borrador.fecha|date:'d/m/Y H:i' }}</td><td>{{ borrador.total_centavos|usd }}</td><td><a class="secondary" href="{% url 'caja' %}?borrador={{ borrador.pk }}">Retomar pedido</a></td></tr>{% empty %}<tr><td class="table-empty" colspan="4">Aún no hay borradores guardados.</td></tr>{% endfor %}
     </tbody></table></div></section><section class="surface gestion-box"><h2>Preparación de pedidos</h2><div class="table-wrap"><table><thead><tr><th>Folio</th><th>Productos</th><th>Estado</th></tr></thead><tbody>
       {% for pedido in pedidos %}<tr><th scope="row">#{{ pedido.pk|stringformat:'06d' }}</th><td>{% for linea in pedido.detalles.all %}<p>{{ linea.cantidad }} × {{ linea.nombre }}{% for extra in linea.toppings %} · {{ extra.nombre }}{% endfor %}</p>{% endfor %}</td><td><form method="post" class="form-actions">{% csrf_token %}<input type="hidden" name="accion" value="preparacion"><input type="hidden" name="venta" value="{{ pedido.pk }}"><select name="estado" aria-label="Estado del pedido {{ pedido.pk }}">{% for codigo, etiqueta in estados %}<option value="{{ codigo }}" {% if pedido.preparacion == codigo %}selected{% endif %}>{{ etiqueta }}</option>{% endfor %}</select><button class="secondary" type="submit">Actualizar</button></form></td></tr>{% empty %}<tr><td class="table-empty" colspan="3">Este local todavía no tiene pedidos.</td></tr>{% endfor %}
-    </tbody></table></div></section>{% else %}<p class="notice error">Esta área está disponible para Caja o Administración.</p>{% endif %}
+    </tbody></table></div></section>
   {% endif %}
 
   {% if seccion == 'documentos' %}
-    {% if puede_caja %}<section class="surface gestion-box"><div class="section-head"><div><h2>Comprobantes de demostración</h2><p>Consulta facturas, XML simulados y notas de crédito.</p></div></div>
+    <section class="surface gestion-box"><div class="section-head"><div><h2>Comprobantes de demostración</h2><p>Consulta facturas, XML simulados y notas de crédito.</p></div></div>
       {% for doc in documentos %}<article class="documento-item"><div class="section-head"><div><h3>{{ doc.get_tipo_display }} {{ doc.numero }}</h3><p>{{ doc.venta.comprador.nombre }} · {{ doc.valor_total|usd }} · {{ doc.get_estado_sri_display }} · {{ doc.intentos }} intento{{ doc.intentos|pluralize }}</p>{% if doc.motivo %}<p>{{ doc.motivo }}</p>{% endif %}</div>
       <div class="form-actions"><a class="secondary" href="{% url 'ride' doc.venta.token %}{% if doc.tipo == '04' %}?nota=1{% endif %}">Ver comprobante</a>{% if doc.xml_demo %}<a class="secondary" href="{% url 'xml_demo' doc.pk %}">XML demo</a>{% endif %}</div></div>
-      <form method="post" class="form-actions">{% csrf_token %}<input type="hidden" name="documento" value="{{ doc.pk }}">
+      {% if 'comprobantes.gestionar' in permisos %}<form method="post" class="form-actions">{% csrf_token %}<input type="hidden" name="documento" value="{{ doc.pk }}">
         {% if doc.estado_sri != 'autorizado' %}<button class="secondary" name="accion" value="reintentar">Reintentar autorización</button>{% endif %}
         {% if doc.tipo == '01' and doc.venta.estado == 'emitida' and doc.estado_sri != 'enviado' %}<button class="secondary" name="accion" value="enviar">Simular recepción</button>{% endif %}
         {% if doc.tipo == '01' and doc.venta.estado == 'emitida' and doc.estado_sri == 'autorizado' %}<button class="secondary" name="accion" value="rechazar">Simular rechazo</button>{% endif %}
         {% if doc.enviado_correo %}<span class="pill available">Correo simulado</span>{% elif doc.venta.comprador.correo and doc.estado_sri == 'autorizado' %}<button class="secondary" name="accion" value="correo">Simular envío por correo</button>{% endif %}
-      </form>
-      {% if doc.tipo == '01' and doc.venta.estado == 'emitida' and doc.estado_sri == 'autorizado' %}<details><summary>Anular y emitir nota de crédito</summary><form class="gestion-form caja-form" method="post">{% csrf_token %}<input type="hidden" name="accion" value="anular"><input type="hidden" name="documento" value="{{ doc.pk }}"><label>Motivo<input name="motivo" maxlength="300" required></label><label class="checkbox"><input type="checkbox" name="reponer"> Devolver los ingredientes al inventario</label><div><button type="submit" class="secondary">Emitir nota de crédito demo</button></div></form></details>{% endif %}
+      </form>{% endif %}
+      {% if doc.tipo == '01' and doc.venta.estado == 'emitida' and doc.estado_sri == 'autorizado' %}<details {% if autorizar_documento == doc.pk %}open{% endif %}><summary>Anular y emitir nota de crédito</summary><form class="gestion-form caja-form" method="post">{% csrf_token %}<input type="hidden" name="accion" value="anular"><input type="hidden" name="documento" value="{{ doc.pk }}"><label>Motivo<input name="motivo" maxlength="300" required></label><label class="checkbox"><input type="checkbox" name="reponer"> Devolver los ingredientes al inventario</label>{% if 'comprobante.anular' not in permisos or doc.venta.operador_id == ctx.operador.pk %}{% include '_autorizacion.html' with texto='La anulación requiere la autorización de Supervisión. No puede darla quien registró la venta.' %}{% endif %}<div><button type="submit" class="secondary">Emitir nota de crédito demo</button></div></form></details>{% endif %}
       {% if doc.tipo == '01' and doc.venta.estado == 'anulada' %}<span class="pill low">Venta anulada</span>{% endif %}</article>{% empty %}<p class="muted">Todavía no hay comprobantes en este local.</p>{% endfor %}
-    </section>{% else %}<p class="notice error">Esta área está disponible para Caja o Administración.</p>{% endif %}
+    </section>
+  {% endif %}
+
+  {% if seccion == 'clientes' %}
+  {% if clientes.cliente %}{% with c=clientes.cliente %}
+  <section class="surface gestion-box">
+    <div class="section-head"><div><h2>{{ c.nombre }}</h2><p>{{ c.tipo_identificacion }} {% if not clientes.eliminado %}{{ c.identificacion }}{% endif %} · {{ clientes.resumen.compras }} compra{{ clientes.resumen.compras|pluralize }} · {{ clientes.resumen.total|usd }}</p></div><a class="secondary" href="?seccion=clientes">Volver al listado</a></div>
+    {% if clientes.error %}<p class="notice error" role="alert">{{ clientes.error }}</p>{% endif %}
+    {% if clientes.eliminado %}<p class="notice">Los datos personales de este cliente fueron eliminados. Las facturas emitidas conservan su copia por obligación tributaria.</p>
+    {% elif clientes.form %}
+    <form method="post" class="gestion-form">{% csrf_token %}<input type="hidden" name="accion" value="cliente">{{ clientes.form.as_div }}<div><button class="primary" type="submit">Guardar cambios</button></div></form>
+    {% else %}
+    <dl class="fin-cifras"><div><dt>Correo</dt><dd>{{ c.correo|default:'—' }}</dd></div><div><dt>Teléfono</dt><dd>{{ c.telefono|default:'—' }}</dd></div><div><dt>Dirección</dt><dd>{{ c.direccion|default:'—' }}</dd></div></dl>
+    <p class="muted">Solo Administración puede corregir o eliminar estos datos.</p>
+    {% endif %}
+  </section>
+  <section class="surface gestion-box"><h2>Compras</h2><div class="table-wrap"><table><thead><tr><th scope="col">Comprobante</th><th scope="col">Fecha</th><th scope="col">Local</th><th scope="col">Total</th><th scope="col">Estado</th><th scope="col"><span class="sr-only">Acciones</span></th></tr></thead><tbody>
+    {% for venta in clientes.ventas %}<tr><th scope="row">#{{ venta.pk|stringformat:'06d' }}</th><td>{{ venta.fecha|date:'d/m/Y H:i' }}</td><td>{{ venta.punto.local.nombre }}</td><td>{{ venta.total_centavos|usd }}</td><td>{{ venta.get_estado_display }}</td><td>{% if 'ventas.ver_local' in permisos %}<a class="secondary" href="{% url 'ride' venta.token %}" target="_blank" rel="noopener">Ver comprobante</a>{% endif %}</td></tr>{% empty %}<tr><td class="table-empty" colspan="6">Este cliente aún no tiene compras.</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% if clientes.ventas.paginator.num_pages > 1 %}<div class="form-actions pagination">{% if clientes.ventas.has_previous %}<a class="secondary" href="?seccion=clientes&amp;cliente={{ c.pk }}&amp;pagina={{ clientes.ventas.previous_page_number }}">Anterior</a>{% endif %}<span>Página {{ clientes.ventas.number }} de {{ clientes.ventas.paginator.num_pages }}</span>{% if clientes.ventas.has_next %}<a class="secondary" href="?seccion=clientes&amp;cliente={{ c.pk }}&amp;pagina={{ clientes.ventas.next_page_number }}">Siguiente</a>{% endif %}</div>{% endif %}
+  </section>
+  {% if clientes.gestionar and not clientes.eliminado %}
+  <section class="surface gestion-box"><details><summary>Eliminar datos personales</summary>
+    <p class="muted">Úsalo cuando el cliente lo solicite. Se borran su identificación, nombre, correo, dirección y teléfono de la ficha y ya no se autocompletarán. Las facturas emitidas conservan sus datos por obligación tributaria. No se puede deshacer.</p>
+    <form method="post" class="gestion-form caja-form">{% csrf_token %}<input type="hidden" name="accion" value="anonimizar"><label>Motivo<input name="motivo" maxlength="200" required placeholder="Solicitud del titular"></label><div><button class="secondary" type="submit">Eliminar datos personales</button></div></form>
+  </details></section>
+  {% endif %}
+  {% endwith %}{% else %}
+  <section class="surface gestion-box">
+    <div class="section-head"><div><h2>Clientes</h2><p>Personas y empresas que facturaron con datos. Cada consulta de una ficha queda registrada en la auditoría.</p></div></div>
+    <form method="get" class="auditoria-filtros"><input type="hidden" name="seccion" value="clientes"><label>Buscar por identificación o nombre<input name="q" value="{{ clientes.busqueda }}" maxlength="100" autocomplete="off"></label><button class="secondary" type="submit">Buscar</button>{% if clientes.busqueda %}<a class="secondary" href="?seccion=clientes">Limpiar</a>{% endif %}</form>
+    <div class="table-wrap"><table><thead><tr><th scope="col">Identificación</th><th scope="col">Nombre</th><th scope="col">Compras</th><th scope="col">Última compra</th><th scope="col"><span class="sr-only">Acciones</span></th></tr></thead><tbody>
+      {% for cliente in clientes.pagina %}<tr><td>{% if cliente.identificacion|slice:':10' == 'ELIMINADO-' %}—{% else %}{{ cliente.identificacion }}{% endif %}</td><th scope="row">{{ cliente.nombre }}</th><td>{{ cliente.compras }}</td><td>{{ cliente.ultima|date:'d/m/Y'|default:'—' }}</td><td><a class="secondary" href="?seccion=clientes&amp;cliente={{ cliente.pk }}">Ver ficha</a></td></tr>{% empty %}<tr><td class="table-empty" colspan="5">{% if clientes.busqueda %}No hay clientes que coincidan.{% else %}Aún no hay clientes registrados. Se agregan al cobrar con datos del cliente.{% endif %}</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% if clientes.pagina.paginator.num_pages > 1 %}<div class="form-actions pagination">{% if clientes.pagina.has_previous %}<a class="secondary" href="?seccion=clientes&amp;q={{ clientes.busqueda|urlencode }}&amp;pagina={{ clientes.pagina.previous_page_number }}">Anterior</a>{% endif %}<span>Página {{ clientes.pagina.number }} de {{ clientes.pagina.paginator.num_pages }}</span>{% if clientes.pagina.has_next %}<a class="secondary" href="?seccion=clientes&amp;q={{ clientes.busqueda|urlencode }}&amp;pagina={{ clientes.pagina.next_page_number }}">Siguiente</a>{% endif %}</div>{% endif %}
+  </section>
+  {% endif %}
+  {% endif %}
+
+  {% if seccion == 'auditoria' %}
+  <section class="surface gestion-box">
+    <div class="section-head"><div><h2>Bitácora de auditoría</h2><p>Registro de solo lectura: nadie puede editar ni borrar estas entradas desde la aplicación.</p></div></div>
+    <form method="get" class="auditoria-filtros"><input type="hidden" name="seccion" value="auditoria">
+      <label>Tipo de acción<select name="accion"><option value="">Todas</option>{% for grupo in auditoria.grupos %}<option value="{{ grupo }}" {% if auditoria.filtro == grupo %}selected{% endif %}>{{ grupo }}</option>{% endfor %}</select></label>
+      <label>Usuario<input name="usuario" value="{{ auditoria.usuario }}" maxlength="50" autocomplete="off"></label>
+      <button class="secondary" type="submit">Filtrar</button>
+    </form>
+    <div class="table-wrap"><table><thead><tr><th scope="col">Fecha</th><th scope="col">Acción</th><th scope="col">Detalle</th><th scope="col">Operador</th><th scope="col">Autorizó</th><th scope="col">Punto</th><th scope="col">IP</th></tr></thead><tbody>
+      {% for registro in auditoria.pagina %}<tr><td>{{ registro.fecha|date:'d/m/Y H:i:s' }}</td><td><code>{{ registro.accion }}</code></td><td>{{ registro.descripcion }}</td><td>{{ registro.operador.usuario|default:'—' }}</td><td>{{ registro.autorizado_por.usuario|default:'—' }}</td><td>{{ registro.punto|default:'—' }}</td><td>{{ registro.ip|default:'—' }}</td></tr>{% empty %}<tr><td class="table-empty" colspan="7">No hay registros con esos filtros.</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% if auditoria.pagina.paginator.num_pages > 1 %}<div class="form-actions pagination">{% if auditoria.pagina.has_previous %}<a class="secondary" href="?seccion=auditoria&amp;accion={{ auditoria.filtro|urlencode }}&amp;usuario={{ auditoria.usuario|urlencode }}&amp;pagina={{ auditoria.pagina.previous_page_number }}">Anterior</a>{% endif %}<span>Página {{ auditoria.pagina.number }} de {{ auditoria.pagina.paginator.num_pages }}</span>{% if auditoria.pagina.has_next %}<a class="secondary" href="?seccion=auditoria&amp;accion={{ auditoria.filtro|urlencode }}&amp;usuario={{ auditoria.usuario|urlencode }}&amp;pagina={{ auditoria.pagina.next_page_number }}">Siguiente</a>{% endif %}</div>{% endif %}
+  </section>
   {% endif %}
 </main>
 <script defer src="{% static 'caja/gestion.js' %}"></script>
