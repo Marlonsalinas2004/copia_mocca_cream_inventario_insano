@@ -4,14 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual">
   <title>Gestión | {{ ctx.empresa }}</title>
-  <link rel="stylesheet" href="{% static 'caja/caja.css' %}">
-  <link rel="stylesheet" href="{% static 'caja/tablet.css' %}">
-  <link rel="icon" href="{% static 'caja/favicon.svg' %}" type="image/svg+xml">
+  <link rel="stylesheet" href="{% static 'caja/caja.css' %}?v=moccacream-crema">
+  <link rel="stylesheet" href="{% static 'caja/tablet.css' %}?v=moccacream-crema">
+  <meta name="theme-color" content="#47291f">
+  <link rel="icon" type="image/png" href="{% static 'caja/moccacream-icon.png' %}">
 </head>
 <body>
 {% include 'iconos.html' %}
+{% firstof ctx.empresa.nombre_comercial ctx.empresa.razon_social as nombre_empresa %}
 <header class="topbar gestion-top">
-  <div><h1>Gestión de {{ ctx.empresa }}</h1><p class="muted">{{ ctx.local.nombre }} · {{ ctx.punto.descripcion }} · {{ ctx.operador.nombre }}</p></div>
+  <div class="topbar-heading">
+    {% if nombre_empresa == 'MoccaCream' %}<img class="header-icon" src="{% static 'caja/moccacream-icon.png' %}" width="44" height="44" alt="">{% endif %}
+    <div><h1>Gestión de {{ ctx.empresa }}</h1><p class="muted">{{ ctx.local.nombre }} · {{ ctx.punto.descripcion }} · {{ ctx.operador.nombre }}</p></div>
+  </div>
   <div class="top-meta"><span class="demo-badge"><i></i> Modo demo</span><a class="secondary" href="{% url 'finanzas' %}">Finanzas</a><a class="secondary" href="{% url 'caja' %}">Ir a la caja</a></div>
 </header>
 <main class="gestion">

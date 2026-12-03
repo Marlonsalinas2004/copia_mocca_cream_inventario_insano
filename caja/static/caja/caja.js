@@ -989,6 +989,7 @@ formularioAjustes.addEventListener('submit', async evento => {
     }));
     campos.negocio.value = config.negocio;
     campos.terminal.value = config.terminal;
+    app.dataset.negocio = config.negocio;
     id('marca').textContent = config.negocio;
     id('terminal').textContent = config.terminal;
     document.title = `${config.negocio} | Punto de venta`;

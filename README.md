@@ -1,4 +1,4 @@
-# Nube de Azúcar
+# MoccaCream
 
 Caja de demostración para heladería con Django y SQLite. El catálogo, las ventas, el inventario, los ajustes y los registros de impresión se guardan localmente. Los pagos y el estado del SRI se simulan. El comprobante está marcado como **sin validez tributaria**.
 

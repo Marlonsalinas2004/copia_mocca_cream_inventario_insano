@@ -4,42 +4,49 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Comprobante {{ venta.pk|stringformat:'06d' }} | {{ venta.factura.negocio }}</title>
-  <link rel="icon" type="image/svg+xml" href="{% static 'caja/favicon.svg' %}">
+  <meta name="theme-color" content="#47291f">
+  <link rel="icon" type="image/png" href="{% static 'caja/moccacream-icon.png' %}">
   <style>
     @page { size: auto; margin: 3mm; }
     * { box-sizing: border-box; }
-    body { margin: 0; padding: 24px 12px; background: #f6f2fa; color: #251c32; font: 14px/1.5 system-ui, sans-serif; }
-    main { width: 100%; max-width: 84mm; margin: auto; padding: 6mm; background: white; border: 1px solid #eae4ef; border-radius: 12px; }
+    body { margin: 0; padding: 24px 12px; background: #fcf6ee; color: #33231c; font: 14px/1.5 system-ui, sans-serif; }
+    main { width: 100%; max-width: 84mm; margin: auto; padding: 6mm; background: white; border: 1px solid #eadacf; border-radius: 12px; }
     h1, p { margin: 0; }
     h1 { font-size: 20px; overflow-wrap: anywhere; }
     header, .demo { text-align: center; }
-    header p { color: #655d6c; overflow-wrap: anywhere; }
-    section { border-top: 1px dashed #8f8398; margin-top: 13px; padding-top: 10px; }
+    .receipt-logo { display: block; width: min(100%, 210px); height: auto; margin: 0 auto 5px; }
+    header p { color: #6b5549; overflow-wrap: anywhere; }
+    section { border-top: 1px dashed #aa8c7b; margin-top: 13px; padding-top: 10px; }
     table { width: 100%; border-collapse: collapse; }
     th, td { text-align: left; padding: 4px 2px; overflow-wrap: anywhere; vertical-align: top; }
-    td small { display: block; color: #655d6c; }
+    td small { display: block; color: #6b5549; }
     th:last-child, td:last-child { text-align: right; white-space: nowrap; }
     .total, .fila { display: flex; justify-content: space-between; gap: 8px; }
     .total { font-weight: 750; font-size: 18px; }
     .demo { margin-top: 12px; font-weight: 750; }
     .acciones { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 14px; }
     button, a { padding: 8px 12px; border-radius: 8px; font: inherit; font-weight: 650; }
-    button { border: 1px solid #6741bb; background: #6741bb; color: white; cursor: pointer; }
+    button { border: 1px solid #a64010; background: #a64010; color: white; cursor: pointer; }
     button:disabled { opacity: .55; }
-    a { border: 1px solid #ddd3e7; background: white; color: #6741bb; text-decoration: none; }
-    :focus-visible { outline: 3px solid #8b65d8; outline-offset: 3px; }
+    a { border: 1px solid #e4d4c7; background: white; color: #a64010; text-decoration: none; }
+    :focus-visible { outline: 3px solid #a64010; outline-offset: 3px; }
     #estado { margin-top: 8px; color: #94273e; text-align: center; }
     @media print {
       body { padding: 0; background: white; color: black; font-size: 10pt; }
       main { max-width: 72mm; padding: 0; border: 0; border-radius: 0; }
-      header p { color: black; }
+      .receipt-logo { width: 52mm; filter: grayscale(1) brightness(1.2) contrast(4) invert(1); }
+      header p, td small { color: black; }
       .acciones, #estado { display: none; }
     }
   </style>
 </head>
 <body>
 <main>
-  <header><h1>{{ venta.factura.negocio }}</h1><p>{{ venta.factura.terminal }}</p><p>{% if documento.tipo == '04' %}Nota de crédito de demostración{% else %}Comprobante de demostración{% endif %}</p></header>
+  <header>
+    <h1>{% if venta.factura.negocio == 'MoccaCream' %}<img class="receipt-logo" src="{% static 'caja/moccacream-logo.png' %}" width="720" height="240" alt="{{ venta.factura.negocio }}">{% else %}{{ venta.factura.negocio }}{% endif %}</h1>
+    <p>{{ venta.factura.terminal }}</p>
+    <p>{% if documento.tipo == '04' %}Nota de crédito de demostración{% else %}Comprobante de demostración{% endif %}</p>
+  </header>
   <section aria-label="Información de la venta">
     <p><strong>Comprobante #{{ venta.pk|stringformat:'06d' }}</strong></p>
     <p>{{ venta.fecha|date:'d/m/Y H:i' }} · Ecuador</p>

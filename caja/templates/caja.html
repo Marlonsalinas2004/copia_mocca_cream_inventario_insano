@@ -3,20 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual">
-  <meta name="theme-color" content="#faf8f6">
+  <meta name="theme-color" content="#47291f">
   <title>{{ config.negocio }} | Punto de venta</title>
-  <link rel="icon" type="image/svg+xml" href="{% static 'caja/favicon.svg' %}">
-  <link rel="stylesheet" href="{% static 'caja/caja.css' %}">
-  <link rel="stylesheet" href="{% static 'caja/tablet.css' %}">
+  <link rel="icon" type="image/png" href="{% static 'caja/moccacream-icon.png' %}">
+  <link rel="stylesheet" href="{% static 'caja/caja.css' %}?v=moccacream-crema">
+  <link rel="stylesheet" href="{% static 'caja/tablet.css' %}?v=moccacream-crema">
 </head>
 <body>
 {% include 'iconos.html' %}
-<div class="app" id="app" data-catalogo="{% url 'productos' %}" data-inventario="{% url 'inventario' %}" data-ventas="{% url 'historial' %}" data-ajustes="{% url 'ajustes' %}" data-borrador="{% url 'guardar_borrador' %}" data-photos="{% static 'caja/fotos/' %}" data-caja-estado="{{ estado_caja }}" data-contexto="{{ contexto.empresa.pk }}-{{ contexto.punto.pk }}">
+<div class="app" id="app" data-negocio="{{ config.negocio }}" data-catalogo="{% url 'productos' %}" data-inventario="{% url 'inventario' %}" data-ventas="{% url 'historial' %}" data-ajustes="{% url 'ajustes' %}" data-borrador="{% url 'guardar_borrador' %}" data-photos="{% static 'caja/fotos/' %}" data-caja-estado="{{ estado_caja }}" data-contexto="{{ contexto.empresa.pk }}-{{ contexto.punto.pk }}">
   <a class="skip-link" href="#contenido">Ir al contenido</a>
   <aside class="sidebar">
     <a class="brand" href="#venta">
-      <span class="brand-mark"><svg aria-hidden="true"><use href="#i-helado"/></svg></span>
-      <span><strong id="marca">{{ config.negocio }}</strong><small id="terminal">{{ config.terminal }}</small></span>
+      <span class="brand-default"><svg aria-hidden="true"><use href="#i-helado"/></svg></span>
+      <img class="brand-mark" src="{% static 'caja/moccacream-icon.png' %}" width="44" height="44" alt="">
+      <img class="brand-logo" src="{% static 'caja/moccacream-logo.png' %}" width="180" height="60" alt="">
+      <span class="brand-details"><strong id="marca">{{ config.negocio }}</strong><small id="terminal">{{ config.terminal }}</small></span>
     </a>
     <nav class="nav" aria-label="Módulos de la caja">
       <a href="#venta" data-module="venta" aria-current="page"><svg aria-hidden="true"><use href="#i-grid"/></svg><span>Punto de venta</span></a>
@@ -31,7 +33,7 @@
 
   <main class="workspace" id="contenido" tabindex="-1">
     <header class="topbar">
-      <h1 id="titulo-modulo">Punto de venta</h1>
+      <div class="topbar-heading"><img class="mobile-brand" src="{% static 'caja/moccacream-logo.png' %}" width="132" height="44" alt="MoccaCream"><h1 id="titulo-modulo">Punto de venta</h1></div>
       <div class="top-meta"><a class="secondary" href="{% url 'gestion' %}">Gestión</a><span class="fecha" id="fecha-actual"></span><span class="demo-badge"><i></i> Modo demo</span></div>
     </header>
     <noscript><p class="notice error">Activa JavaScript para usar la caja de demostración.</p></noscript>
@@ -209,7 +211,7 @@
 {{ insumos|json_script:'insumos-json' }}
 {{ config_json|json_script:'config-json' }}
 {{ borrador|json_script:'borrador-json' }}
-<script defer src="{% static 'caja/caja.js' %}"></script>
+<script defer src="{% static 'caja/caja.js' %}?v=moccacream"></script>
 <script defer src="{% static 'caja/tablet.js' %}"></script>
 </body>
 </html>

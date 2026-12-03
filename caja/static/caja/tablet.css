@@ -14,7 +14,7 @@
 .cerrar-orden { display: none; }
 .table-wrap:focus-visible { outline-offset: -2px; }
 .table-scroll-hint { margin: 0; padding: 6px 12px 9px; color: var(--muted); font-size: .84rem; }
-.table-wrap { scroll-padding-inline: 10px; scrollbar-color: #b9a7cf transparent; }
+.table-wrap { scroll-padding-inline: 10px; scrollbar-color: var(--accent-line) transparent; }
 dialog:not(.orden-dialogo) { position: fixed; inset-block: var(--arriba-visible, 0px) var(--espacio-teclado, 0px); max-height: calc(var(--alto-visible, 100dvh) - 20px); overscroll-behavior: contain; }
 dialog:focus-visible { outline-offset: -3px; }
 dialog:not(.orden-dialogo) .dialog-head { position: sticky; top: 0; z-index: 1; background: white; padding-block: 5px; }
@@ -55,9 +55,10 @@ body:has(.orden-dialogo[open]) { overflow: hidden; }
   .sidebar {
     position: fixed; z-index: 4; inset: auto 0 0; height: calc(var(--alto-navegacion) + var(--borde-inferior));
     padding: 4px max(5px, env(safe-area-inset-right, 0px)) calc(4px + var(--borde-inferior)) max(5px, env(safe-area-inset-left, 0px));
-    border-top: 1px solid var(--line); border-right: 0; box-shadow: 0 -4px 15px #28132f08;
+    border-top: 1px solid var(--accent-line); border-inline-end: 0; box-shadow: 0 -4px 15px #47291f18;
   }
   .brand, .sidebar-foot { display: none; }
+  .app[data-negocio="MoccaCream"] .mobile-brand { display: block; width: clamp(105px, 30vw, 140px); height: auto; flex: none; }
   .nav { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; margin: 0; }
   .nav a { flex-direction: column; justify-content: center; gap: 2px; min-height: 51px; padding: 4px 1px; text-align: center; font-size: clamp(.65rem, 1.8vw, .79rem); line-height: 1.15; }
   .nav svg { width: 20px; height: 20px; }
@@ -69,7 +70,7 @@ body:has(.orden-dialogo[open]) { overflow: hidden; }
   .pos > .pedido { display: none; }
   .mobile-order {
     position: fixed; z-index: 3; inset: auto max(12px, env(safe-area-inset-right, 0px)) calc(var(--alto-navegacion) + var(--borde-inferior) + 7px) max(12px, env(safe-area-inset-left, 0px));
-    display: flex; justify-content: start; width: auto; max-width: 650px; min-height: 51px; margin-inline: auto; box-shadow: 0 4px 14px #36204a40;
+    display: flex; justify-content: start; width: auto; max-width: 650px; min-height: 51px; margin-inline: auto; box-shadow: 0 4px 14px #47291f40;
   }
   .mobile-order strong { margin-left: auto; white-space: nowrap; }
   .mobile-order-cuenta { margin-inline-start: 2px; padding-inline-start: 7px; border-inline-start: 1px solid #ffffff65; font-size: .83rem; font-weight: 600; }
@@ -86,9 +87,12 @@ body:has(.orden-dialogo[open]) { overflow: hidden; }
     overflow: hidden;
   }
   .app:has(.pos:not([hidden])) .sidebar { height: 100%; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 5px 8px; }
-  .app:has(.pos:not([hidden])) .brand > span:last-child,
+  .app:has(.pos:not([hidden])) .brand-details,
   .app:has(.pos:not([hidden])) .sidebar-foot > div,
   .app:has(.pos:not([hidden])) .nav span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .app[data-negocio="MoccaCream"]:has(.pos:not([hidden])) .brand { align-items: center; }
+  .app[data-negocio="MoccaCream"]:has(.pos:not([hidden])) .brand-logo { display: none; }
+  .app[data-negocio="MoccaCream"]:has(.pos:not([hidden])) .brand-mark { display: block; }
   .app:has(.pos:not([hidden])) .sidebar :is(.brand, .nav a, .sidebar-foot) { justify-content: center; padding-inline: 0; }
   .app:has(.pos:not([hidden])) .nav { margin-top: 15px; }
   .workspace:has(.pos:not([hidden])) { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; overflow: hidden; }

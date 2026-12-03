@@ -165,7 +165,7 @@ class Impresion(models.Model):
 
 
 class Configuracion(models.Model):
-    negocio = models.CharField(max_length=80, default='Nube de Azúcar')
+    negocio = models.CharField(max_length=80, default='MoccaCream')
     terminal = models.CharField(max_length=40, default='Caja principal')
     pago_predeterminado = models.CharField(max_length=16, default=MetodoPago.EFECTIVO)
     impresion_automatica = models.BooleanField(default=True)

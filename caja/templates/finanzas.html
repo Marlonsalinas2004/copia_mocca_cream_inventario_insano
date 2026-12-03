@@ -4,15 +4,24 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual">
   <title>Finanzas | {{ ctx.empresa }}</title>
-  <link rel="stylesheet" href="{% static 'caja/caja.css' %}">
-  <link rel="stylesheet" href="{% static 'caja/finanzas.css' %}">
-  <link rel="stylesheet" href="{% static 'caja/tablet.css' %}">
-  <link rel="icon" href="{% static 'caja/favicon.svg' %}" type="image/svg+xml">
+  <link rel="stylesheet" href="{% static 'caja/caja.css' %}?v=moccacream-crema">
+  <link rel="stylesheet" href="{% static 'caja/finanzas.css' %}?v=moccacream">
+  <link rel="stylesheet" href="{% static 'caja/tablet.css' %}?v=moccacream-crema">
+  <meta name="theme-color" content="#47291f">
+  <link rel="icon" type="image/png" href="{% static 'caja/moccacream-icon.png' %}">
 </head>
 <body>
 {% include 'iconos.html' %}
+{% firstof ctx.empresa.nombre_comercial ctx.empresa.razon_social as nombre_empresa %}
 <header class="topbar gestion-top">
-  <div class="fin-marca"><span class="fin-icon"><svg aria-hidden="true"><use href="#i-finanzas"/></svg></span><div><h1>Finanzas</h1><p class="muted">{{ ctx.empresa }} · {{ ctx.local.nombre }}</p></div></div>
+  <div class="topbar-heading">
+    {% if nombre_empresa == 'MoccaCream' %}
+    <img class="header-icon" src="{% static 'caja/moccacream-icon.png' %}" width="44" height="44" alt="">
+    {% else %}
+    <span class="fin-icon"><svg aria-hidden="true"><use href="#i-finanzas"/></svg></span>
+    {% endif %}
+    <div><h1>Finanzas</h1><p class="muted">{{ ctx.empresa }} · {{ ctx.local.nombre }}</p></div>
+  </div>
   <div class="top-meta"><span class="demo-badge"><i></i> Modo demo</span><a class="secondary" href="{% url 'caja' %}">Punto de venta</a></div>
 </header>
 <main class="gestion finanzas">
