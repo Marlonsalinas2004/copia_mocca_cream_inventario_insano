@@ -166,16 +166,6 @@ def registrar_pagos(venta, pagos):
                                       tipo='venta', monto=efectivo, motivo=f'Venta #{venta.pk:06d}')
 
 
-def simular_emision(comprobante, resultado='autorizado'):
-    comprobante.intentos += 1
-    comprobante.estado_sri = resultado
-    autorizado = resultado == 'autorizado'
-    comprobante.numero_autorizacion = f'DEMO-{comprobante.clave_acceso[5:]}' if autorizado else ''
-    comprobante.fecha_autorizacion = timezone.now() if autorizado else None
-    comprobante.mensajes_sri = 'Autorización simulada.' if autorizado else 'Rechazo simulado. Puedes reintentar.'
-    comprobante.save(update_fields=['intentos', 'estado_sri', 'numero_autorizacion', 'fecha_autorizacion', 'mensajes_sri'])
-
-
 def emitir(venta, tipo=ComprobanteElectronico.Tipo.FACTURA, original=None, motivo=''):
     punto = PuntoEmision.objects.select_related('local__empresa').get(pk=venta.punto_id)
     campo = 'secuencial_factura' if tipo == ComprobanteElectronico.Tipo.FACTURA else 'secuencial_nota_credito'
@@ -183,21 +173,22 @@ def emitir(venta, tipo=ComprobanteElectronico.Tipo.FACTURA, original=None, motiv
     setattr(punto, campo, secuencial)
     punto.save(update_fields=[campo])
     doc = ComprobanteElectronico(venta=venta, punto=punto, original=original, tipo=tipo, secuencial=secuencial,
-                                 fecha_emision=timezone.localdate(), clave_acceso=f'DEMO-{uuid4().hex}',
-                                 valor_total=venta.total_centavos, motivo=motivo)
-    raiz = Element('comprobanteDemo', {'tipo': tipo, 'numero': doc.numero, 'sinValidezTributaria': 'true'})
+                                 fecha_emision=timezone.localdate(), clave_acceso=f'LOCAL-{uuid4().hex}',
+                                 valor_total=venta.total_centavos, motivo=motivo, estado_sri=ComprobanteElectronico.INTERNO)
+    raiz = Element('comprobanteInterno', {'tipo': 'venta' if original is None else 'anulacion',
+                                          'numero': doc.numero, 'sinValidezTributaria': 'true'})
     SubElement(raiz, 'fecha').text = doc.fecha_emision.isoformat()
-    SubElement(raiz, 'emisor', {'ruc': punto.local.empresa.ruc}).text = punto.local.empresa.razon_social
+    empresa = punto.local.empresa
+    SubElement(raiz, 'emisor', {'ruc': empresa.ruc} if empresa.ruc else {}).text = str(empresa)
     SubElement(raiz, 'comprador', {'identificacion': venta.comprador.get('identificacion', '')}).text = venta.comprador.get('nombre', '')
     SubElement(raiz, 'totalCentavos').text = str(venta.total_centavos)
     if motivo:
         SubElement(raiz, 'motivo').text = motivo
     if original:
-        SubElement(raiz, 'facturaOriginal').text = original.numero
+        SubElement(raiz, 'comprobanteOriginal').text = original.numero
     lineas = SubElement(raiz, 'detalle')
     for detalle in venta.detalles.all():
         SubElement(lineas, 'linea', {'cantidad': str(detalle.cantidad), 'importeCentavos': str(detalle.importe_centavos)}).text = detalle.nombre
     doc.xml_demo = tostring(raiz, encoding='unicode')
     doc.save()
-    simular_emision(doc)
     return doc

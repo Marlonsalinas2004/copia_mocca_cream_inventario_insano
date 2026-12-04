@@ -1,6 +1,6 @@
 # MoccaCream
 
-Caja de demostración para heladería con Django y SQLite. El catálogo, las ventas, el inventario, los ajustes y los registros de impresión se guardan localmente. Los pagos y el estado del SRI se simulan. El comprobante está marcado como **sin validez tributaria**.
+Caja local de MoccaCream con Django y SQLite. Guarda pedidos, cobros, inventario y comprobantes internos. Los comprobantes y sus XML llevan la marca **sin validez tributaria**.
 
 ## Ejecutar en Windows
 
@@ -13,11 +13,13 @@ python -m venv .venv
 .\.venv\Scripts\python.exe manage.py runserver
 ```
 
-Abre [la caja local](http://127.0.0.1:8000/). Las migraciones incluyen helados, batidos, bebidas calientes, toppings y existencias de ejemplo.
+Abre [la caja local](http://127.0.0.1:8000/). La base nueva contiene el menú de MoccaCream y parte con inventario e historial vacíos.
 
-**Primer ingreso.** La primera vez, la pantalla de ingreso pide definir la clave del administrador `demo` (y un PIN opcional). Desde ese momento nadie entra sin clave o PIN. Si pierdes el acceso de Administración, ejecuta `.\.venv\Scripts\python.exe manage.py restablecer_clave demo` en el servidor.
+**Primer ingreso.** Define la clave del administrador `admin` y, si lo prefieres, un PIN. Abre un turno en **Finanzas** para registrar cobros. Si pierdes el acceso de Administración en Windows, ejecuta `.\.venv\Scripts\python.exe manage.py restablecer_clave admin`.
 
-## Usar la demo en la tablet
+## Usar la caja en la tablet
+
+Para ejecutar toda la caja en Android, instala el APK descrito en [MoccaCream para Android](android/README.md). Para acceder desde el navegador de la tablet a una instancia que corre en Windows, usa el comando de red local que sigue.
 
 Conecta la computadora y la tablet a la misma red Wi-Fi privada. En Windows, `ipconfig` muestra la **dirección IPv4** del adaptador que usa esa red. Sustituye `192.168.1.23` por esa dirección y ejecuta el comando desde la carpeta del proyecto:
 
@@ -29,14 +31,14 @@ Abre en Chrome o Samsung Internet la dirección que imprime el comando. La compu
 
 En vertical, **Ver orden** abre el pedido sin salir del catálogo. En horizontal, ambos paneles se muestran juntos y el botón de cobro queda al pie de la orden. Las tablas anchas se pueden deslizar para mostrar las demás columnas.
 
-## Probar los módulos
+## Usar los módulos
 
-- **Punto de venta.** Elige **Consumidor final** o **Con datos del cliente** antes de cobrar. La segunda opción admite cédula, RUC o pasaporte y guarda los datos del comprador en el comprobante. Puedes repartir el total entre medios de pago, indicar referencias, aplicar un descuento o agregar una propina.
-- **Productos.** Crea o edita productos, IVA de ejemplo y recetas por porción. En **Gestión → Catálogos** puedes crear variantes, asignarles recetas propias y configurar grupos de opciones. El batido de vainilla tiene tamaño grande y **Copa a tu gusto** reparte 150 g entre los sabores elegidos e incluye un topping.
+- **Punto de venta.** Elige **Consumidor final** o **Con datos del cliente** antes de registrar el cobro. La segunda opción admite cédula, RUC o pasaporte y guarda los datos del comprador en el comprobante. Registra efectivo o transferencia, referencias, descuentos y propinas.
+- **Productos.** En **Gestión → Catálogos** puedes editar precios y tamaños, asignar recetas y configurar opciones de sabor. El helado suave muestra **Precio pendiente** hasta que se registre su precio y se habilite para la venta.
 - **Inventario.** Consulta cantidades por local en gramos, mililitros o unidades. Usa **Nuevo insumo** para cargar existencias iniciales y **Ajustar stock** para registrar una reposición, un conteo, una merma o un cambio de mínimo. El filtro **Solo stock bajo** muestra también los insumos agotados.
 - **Historial.** Consulta los totales del día, busca por folio o filtra por fecha y medio de pago. Abre el comprobante desde una venta registrada.
 - **Finanzas.** Abre la caja con un fondo inicial y registra ingresos, retiros o gastos. Si habrá otro turno en la misma fecha, usa **Cerrar solo el turno**. Al terminar el día, **Cerrar caja del día** guarda el efectivo esperado, el contado y la diferencia. Si queda un turno abierto de ayer, ciérralo antes de abrir caja y cobrar en la jornada de hoy.
-- **Ajustes.** Cambia el nombre del negocio y de la caja, el medio de pago inicial, el registro automático de impresión simulada y el descuento máximo que se puede aplicar sin autorización. Los nuevos comprobantes guardan una copia de los nombres vigentes al cobrar.
+- **Ajustes.** Cambia el nombre del negocio y de la caja, el medio de pago inicial y el descuento máximo que se puede aplicar sin autorización. Si hay un respaldo de la base anterior, puedes guardarlo desde esta pantalla.
 
 La orden se conserva al recargar la pestaña. Si se corta la conexión durante el cobro, usa **Reintentar el mismo cobro** para confirmar la operación con el mismo identificador.
 
@@ -60,11 +62,11 @@ Algunas acciones requieren que otra persona con permiso, normalmente de Supervis
 - un descuento mayor al límite de **Ajustes** (10 % por defecto);
 - retiros y gastos de efectivo, cierres de turno con diferencia y el cierre diario;
 - mermas y ajustes de inventario por conteo;
-- la anulación de una factura. Quien registró la venta nunca puede autorizar su propia anulación.
+- la anulación de una venta. Quien registró la venta nunca puede autorizar su propia anulación.
 
 **Gestión → Auditoría** muestra quién hizo cada acción, cuándo, desde qué punto e IP, y quién la autorizó: ingresos y fallos de acceso, permisos denegados, cambios de precio, descuentos, anulaciones, movimientos de caja e inventario, compras y cambios de operadores. La aplicación no permite editar ni borrar esos registros.
 
-En **Gestión → Organización → Operadores**, la clave o el PIN que asigna Administración son temporales: el operador debe cambiarlos al ingresar. Cambiar el rol, el local, la clave o desactivar a un operador cierra sus sesiones abiertas. Los operadores se desactivan en lugar de borrarse para conservar su historial, y nadie puede cambiar su propio rol. La migración crea los usuarios de ejemplo `supervisor`, `cajero` y `bodega` sin clave; asígnales una para probar cada rol.
+En **Gestión → Organización → Operadores**, la clave o el PIN que asigna Administración son temporales y el operador debe cambiarlos al ingresar. Cambiar el rol, el local, la clave o desactivar a un operador cierra sus sesiones abiertas. Los operadores se desactivan en lugar de borrarse para conservar su historial, y nadie puede cambiar su propio rol.
 
 Los permisos de cada rol están en `caja/permisos.py` (`PERMISOS_POR_ROL`). `caja/test_permisos.py` comprueba cada rol contra cada pantalla.
 
@@ -72,7 +74,7 @@ Los permisos de cada rol están en `caja/permisos.py` (`PERMISOS_POR_ROL`). `caj
 
 Al cobrar **Con datos del cliente**, la cédula, el RUC o el pasaporte identifican al cliente: si ya compró antes, sus datos se completan solos; si es nuevo, lo que se escribe queda guardado para la próxima compra. Un campo opcional vacío no borra el dato que ya estaba guardado.
 
-**Gestión → Clientes** (Supervisión y Administración) permite buscar por identificación o nombre y ver la ficha con sus compras. Administración puede corregir los datos o **eliminar los datos personales** cuando el titular lo pida; las facturas ya emitidas conservan su copia por obligación tributaria. Cada consulta de una ficha queda en la auditoría.
+**Gestión → Clientes** (Supervisión y Administración) permite buscar por identificación o nombre y ver la ficha con sus compras. Administración puede corregir o eliminar los datos de la ficha. Los comprobantes ya registrados conservan su copia. Cada consulta queda en la auditoría.
 
 Los comprobantes con datos del cliente imprimen el **aviso de privacidad** configurado en **Ajustes**. Cada comprobante conserva el texto vigente al cobrar. El texto incluido es orientativo: revísalo con un profesional antes de usarlo con clientes reales.
 
@@ -81,12 +83,10 @@ Los comprobantes con datos del cliente imprimen el **aviso de privacidad** confi
 | Área | Registros y operaciones |
 | --- | --- |
 | Organización | Empresas, locales, puntos de emisión, operadores con roles, tipos de identificación y medios de pago. El punto de emisión elegido al ingresar y el operador que inició sesión determinan el ámbito del trabajo. |
-| Catálogos | Productos, categorías, tarifas de IVA demo, unidades, insumos, variantes, recetas y grupos de opciones. Las etiquetas de IVA son configurables y los precios se interpretan como importes con impuesto incluido. |
+| Catálogos | Productos, categorías, tarifas de IVA, unidades, insumos, variantes, recetas y grupos de opciones. |
 | Compras | Proveedores, factura de compra y líneas de insumo con cantidades y costo unitario. La compra actualiza el saldo del local y registra el movimiento. |
-| Finanzas | Turnos y cierre diario por punto de emisión. Reportes de ventas por local para el día, la semana de lunes a domingo, el mes o el año. Los cobros se agrupan por fecha de venta y las devoluciones por fecha de la nota de crédito, en la hora de Ecuador continental. |
+| Finanzas | Turnos y cierre diario por punto de emisión. Reportes de ventas por local para el día, la semana de lunes a domingo, el mes o el año. Los cobros se agrupan por fecha de venta y las devoluciones por fecha de anulación, en la hora de Ecuador continental. |
 | Preparación | Borradores de pedido y estados de preparación. **Guardar borrador** permite retomar la orden desde esta sección sin consumir stock hasta que se confirme el cobro. |
-| Comprobantes | Facturas y notas de crédito demo con secuencias por punto, estados de simulación, reintentos, XML local y marca de envío simulado. La nota revierte el importe completo y permite reponer los ingredientes descontados si corresponde. |
+| Comprobantes | Registros internos de ventas y anulaciones con impresión y exportación XML. La anulación revierte el importe y permite reponer los ingredientes descontados. |
 
-El XML se genera localmente y lleva la marca `sinValidezTributaria`. La autorización, los pagos y el envío por correo se manejan como simulación local.
-
-`db.sqlite3` conserva los registros de los módulos. La migración asigna el inventario anterior al local principal y vincula las ventas históricas con los datos de demostración. Para probar con una base independiente, asigna una ruta nueva a `HELADERIA_DB` antes de ejecutar la migración y arrancar el servidor.
+`moccacream.sqlite3` es la base local de operación en Windows. `db.sqlite3` conserva la base de la versión anterior. Para usar otra base, indica su ruta en `HELADERIA_DB` antes de ejecutar la migración y arrancar el servidor.

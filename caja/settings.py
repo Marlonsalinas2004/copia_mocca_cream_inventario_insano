@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-SECRET_KEY = os.environ.get('HELADERIA_SECRET_KEY', 'clave-local-solo-para-demostracion')
+SECRET_KEY = os.environ.get('HELADERIA_SECRET_KEY', 'moccacream-desarrollo-local')
 DEBUG = True
 ALLOWED_HOSTS = os.environ.get('HELADERIA_HOSTS', 'localhost,127.0.0.1').split(',')
 ROOT_URLCONF = 'caja.urls'
@@ -23,9 +23,10 @@ TEMPLATES = [{'BACKEND': 'django.template.backends.django.DjangoTemplates', 'APP
               'OPTIONS': {'context_processors': ['caja.permisos.contexto_plantillas']}}]
 DATABASES = {'default': {
     'ENGINE': 'django.db.backends.sqlite3',
-    'NAME': os.environ.get('HELADERIA_DB', BASE_DIR / 'db.sqlite3'),
+    'NAME': os.environ.get('HELADERIA_DB', BASE_DIR / 'moccacream.sqlite3'),
     'OPTIONS': {'transaction_mode': 'IMMEDIATE'},
 }}
+HELADERIA_RESPALDO_ANTERIOR = os.environ.get('HELADERIA_RESPALDO_ANTERIOR')
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 STATIC_URL = '/static/'
 LANGUAGE_CODE = 'es-ec'

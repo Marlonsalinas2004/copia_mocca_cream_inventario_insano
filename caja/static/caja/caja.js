@@ -26,6 +26,10 @@ const fotos = {
   'batido de vainilla': 'batido-vainilla', 'batido de chocolate': 'batido-chocolate', 'batido de fresa': 'batido-fresa',
   'cafe americano': 'cafe-americano', capuchino: 'capuchino', 'chocolate caliente': 'chocolate-caliente',
 };
+const iconosMenu = {
+  'Helado suave': 'helado', 'Bebidas calientes': 'taza', 'Bebidas frías': 'batido',
+  Nevados: 'nevado', Postres: 'postre', Sándwiches: 'sandwich', Batidos: 'batido',
+};
 
 let productos = new Map(JSON.parse(id('catalogo-json').textContent).map(producto => [producto.id, producto]));
 let insumos = new Map(JSON.parse(id('insumos-json').textContent).map(insumo => [insumo.id, insumo]));
@@ -169,7 +173,7 @@ function guardarPedido() {
 function ilustracion(producto, clase) {
   const nodo = elemento('span', '', clase);
   const foto = fotos[normalizar(producto.nombre)];
-  const dibujo = producto.tipo === 'topping' ? 'toppings' : { Batidos: 'batido', 'Bebidas calientes': 'taza' }[producto.categoria] || 'helado';
+  const dibujo = producto.tipo === 'topping' ? 'toppings' : iconosMenu[producto.categoria] || 'helado';
   if (typeof foto === 'string') {
     const imagen = elemento('img');
     imagen.alt = '';
@@ -187,7 +191,7 @@ function ilustracion(producto, clase) {
 }
 
 function coincide(producto, filtro) {
-  return normalizar(`${producto.nombre} ${producto.categoria}`).includes(filtro);
+  return normalizar(`${producto.nombre} ${producto.categoria} ${producto.subcategoria || ''}`).includes(filtro);
 }
 
 function claveLinea(linea) {
@@ -282,6 +286,10 @@ function hayStock(linea, saldos = restantesPedido()) {
   return [...prueba.values()].every(saldo => saldo >= 0);
 }
 
+function requiereSeleccion(producto) {
+  return producto.variantes.length > 1 || !producto.variantes.some(variante => variante.principal) || producto.grupos.length > 0;
+}
+
 function actualizarBotonesCatalogo() {
   const saldos = restantesPedido();
   for (const tarjeta of id('productos').querySelectorAll('[data-producto]')) {
@@ -289,11 +297,9 @@ function actualizarBotonesCatalogo() {
     const base = lineaBase(producto.id);
     let cantidad = 0;
     for (const linea of pedido.values()) if (linea.producto === producto.id) cantidad += linea.cantidad;
-    const requiereSeleccion = !varianteLinea(base) || producto.grupos.some(grupo => grupo.min > 0);
     const disponible = producto.variantes.some(variante => hayStock(lineaBase(producto.id, variante.id), saldos));
-    tarjeta.querySelector('.product-select').disabled = Boolean(intento) || (requiereSeleccion ? !disponible : !hayStock(base, saldos) || pedido.get(claveLinea(base))?.cantidad >= 99);
-    const personalizar = tarjeta.querySelector('.personalizar');
-    if (personalizar) personalizar.disabled = Boolean(intento) || !disponible;
+    tarjeta.querySelector('.product-select').disabled = Boolean(intento) || !producto.activo
+      || (requiereSeleccion(producto) ? !disponible : !hayStock(base, saldos) || pedido.get(claveLinea(base))?.cantidad >= 99);
     tarjeta.querySelector('.in-order').hidden = !cantidad;
     tarjeta.querySelector('.in-order').textContent = cantidad;
   }
@@ -325,8 +331,13 @@ function agregarProducto(linea) {
   return cambiarCantidad(claveLinea(linea), 1, linea);
 }
 
+function productosDelMenu() {
+  return [...productos.values()].filter(p => p.visible_en_menu && p.categoria_activa && p.tipo !== 'topping'
+    && (p.activo || p.precio === 0));
+}
+
 function renderizarCategorias() {
-  const categorias = [...new Set([...productos.values()].filter(p => p.activo && p.categoria_activa && p.tipo !== 'topping').map(p => p.categoria))];
+  const categorias = [...new Set(productosDelMenu().map(p => p.categoria))];
   if (!categorias.includes(categoriaActiva)) categoriaActiva = null;
   id('categorias').replaceChildren(...[null, ...categorias].map(categoria => {
     const nodo = boton(categoria || 'Todos', 'chip', () => {
@@ -334,6 +345,7 @@ function renderizarCategorias() {
       for (const item of id('categorias').children) item.setAttribute('aria-pressed', item === nodo);
       renderizarCatalogo();
     });
+    nodo.prepend(icono(iconosMenu[categoria] || 'grid'));
     nodo.setAttribute('aria-pressed', categoria === categoriaActiva);
     return nodo;
   }));
@@ -341,36 +353,46 @@ function renderizarCategorias() {
 
 function renderizarCatalogo() {
   const filtro = normalizar(id('busqueda').value.trim());
-  const activos = [...productos.values()].filter(p => p.activo && p.categoria_activa && p.tipo !== 'topping');
-  const visibles = activos.filter(p => (!categoriaActiva || p.categoria === categoriaActiva) && coincide(p, filtro));
+  const visibles = productosDelMenu().filter(p => (!categoriaActiva || p.categoria === categoriaActiva) && coincide(p, filtro));
   id('catalogo-cuenta').textContent = plural(visibles.length, 'producto', 'productos');
-  const tarjetas = visibles.map(producto => {
-    const tarjeta = elemento('article', '', 'product-card');
-    const base = lineaBase(producto.id);
-    const requiereSeleccion = !varianteLinea(base) || producto.grupos.some(grupo => grupo.min > 0);
-    const seleccionar = boton('', 'product-select', () => requiereSeleccion ? abrirToppings(producto) : agregarProducto(base));
-    tarjeta.dataset.producto = producto.id;
-    seleccionar.setAttribute('aria-label', `Agregar ${producto.nombre}, ${usd(producto.precio)}`);
-    const foto = ilustracion(producto, 'product-photo');
-    foto.append(elemento('span', '', 'in-order'));
-    const datos = elemento('span', '', 'product-info');
-    const mas = elemento('span', '', 'product-add');
-    mas.setAttribute('aria-hidden', 'true');
-    mas.append(icono('plus'));
-    datos.append(elemento('small', producto.categoria), elemento('strong', producto.nombre), elemento('span', usd(producto.precio), 'product-price'), mas);
-    seleccionar.append(foto, datos);
-    tarjeta.append(seleccionar);
-    if (!producto.variantes.some(variante => hayStock(lineaBase(producto.id, variante.id), new Map()))) foto.append(elemento('span', 'Agotado', 'stock-tag'));
-    if (producto.grupos.length || producto.variantes.length > 1) {
-      const etiqueta = producto.grupos.length === 1 && producto.grupos[0].nombre === 'Toppings' && producto.variantes.length === 1 ? 'Agregar toppings' : 'Personalizar';
-      const personalizar = boton(etiqueta, 'personalizar', () => abrirToppings(producto));
-      personalizar.setAttribute('aria-label', `${etiqueta} · ${producto.nombre}`);
-      personalizar.prepend(icono('toppings'));
-      tarjeta.append(personalizar);
+  const secciones = new Map();
+  for (const producto of visibles) {
+    const mostrarCategoria = !categoriaActiva && producto.categoria !== producto.nombre;
+    const titulo = [mostrarCategoria ? producto.categoria : '', producto.subcategoria].filter(Boolean).join(' · ');
+    if (!secciones.has(titulo)) {
+      const seccion = elemento('section', '', 'menu-seccion');
+      const grilla = elemento('div', '', 'product-grid');
+      if (titulo) seccion.append(elemento('h3', titulo));
+      seccion.append(grilla);
+      secciones.set(titulo, { seccion, grilla });
     }
-    return tarjeta;
-  });
-  id('productos').replaceChildren(...(tarjetas.length ? tarjetas : [elemento('p', 'No hay productos que coincidan con la búsqueda.', 'empty-results')]));
+    const tarjeta = elemento('article', '', 'product-card');
+    const seleccion = requiereSeleccion(producto);
+    const pendiente = !producto.activo && producto.precio === 0;
+    const agotado = !pendiente && !producto.variantes.some(variante => hayStock(lineaBase(producto.id, variante.id), new Map()));
+    const base = producto.variantes.length ? Math.min(...producto.variantes.map(v => v.precio)) : producto.precio;
+    const precio = pendiente ? 'Precio pendiente' : agotado ? 'No disponible'
+      : `${producto.variantes.length > 1 ? 'Desde ' : ''}${usd(base)}`;
+    const seleccionar = boton('', 'product-select', () => seleccion ? abrirToppings(producto) : agregarProducto(lineaBase(producto.id)));
+    tarjeta.dataset.producto = producto.id;
+    const accion = seleccion ? 'Elegir' : 'Agregar';
+    seleccionar.setAttribute('aria-label', `${pendiente || agotado ? '' : accion + ' '}${producto.nombre}, ${precio}`);
+    const pie = elemento('span', '', 'product-pie');
+    const indicador = elemento('span', '', 'in-order');
+    indicador.hidden = true;
+    pie.append(elemento('span', precio, `product-price${pendiente || agotado ? ' sin-precio' : ''}`), indicador);
+    if (!pendiente && !agotado) {
+      const acceso = elemento('span', '', 'product-add');
+      acceso.setAttribute('aria-hidden', 'true');
+      acceso.append(icono(seleccion ? 'derecha' : 'plus'));
+      pie.append(acceso);
+    }
+    seleccionar.append(elemento('strong', producto.nombre, 'product-name'), pie);
+    tarjeta.append(seleccionar);
+    secciones.get(titulo).grilla.append(tarjeta);
+  }
+  id('productos').replaceChildren(...(secciones.size ? [...secciones.values()].map(({ seccion }) => seccion)
+    : [elemento('p', 'No hay productos que coincidan con la búsqueda.', 'empty-results')]));
   actualizarBotonesCatalogo();
 }
 
@@ -511,7 +533,7 @@ function renderizarPago() {
   id('guardar-borrador').hidden = !pedido.size || !permisos.has('venta.borrador');
   id('guardar-borrador').disabled = bloqueado || guardandoBorrador || stockAgotado;
   botonCobrar.disabled = cobroEnCurso || guardandoBorrador || !pedido.size || stockAgotado || (!intento && (cajaCerrada || !efectivoValido || !importesValidos));
-  botonCobrar.querySelector('span').textContent = cobroEnCurso ? 'Registrando venta…' : intento ? 'Reintentar el mismo cobro' : 'Cobrar en demo';
+  botonCobrar.querySelector('span').textContent = cobroEnCurso ? 'Registrando venta…' : intento ? 'Reintentar el mismo cobro' : 'Registrar cobro';
 }
 
 function renderizarPedido() {
@@ -527,7 +549,8 @@ function renderizarPedido() {
     const fila = elemento('div', '', 'cart-line');
     const texto = elemento('div', '', 'cart-item');
     const variante = varianteLinea(linea);
-    const nombre = producto ? producto.nombre + (variante && !variante.principal ? ` · ${variante.nombre}` : '') : 'Producto del pedido';
+    const verPresentacion = variante && (!variante.principal || producto.variantes.length > 1);
+    const nombre = producto ? producto.nombre + (verPresentacion ? ` · ${variante.nombre}` : '') : 'Producto del pedido';
     texto.append(elemento('strong', nombre));
     const extras = extrasLinea(linea).map(extra => extra.nombre).join(', ');
     if (extras) texto.append(elemento('small', `+ ${extras}`, 'cart-extras'));
@@ -715,8 +738,9 @@ const varianteSelect = id('variante-seleccion');
 let heladoPersonalizado;
 
 function personalizacionActual() {
-  const opciones = [...toppingsForm.querySelectorAll('input:checked')].map(campo => Number(campo.value));
-  const elegida = heladoPersonalizado.variantes.find(v => v.id === Number(varianteSelect.value));
+  const opciones = [...id('toppings-lista').querySelectorAll('input:checked')].map(campo => Number(campo.value));
+  const varianteId = Number(varianteSelect.querySelector('input:checked')?.value);
+  const elegida = heladoPersonalizado.variantes.find(v => v.id === varianteId);
   return lineaBase(heladoPersonalizado.id, elegida?.principal ? null : elegida?.id, opciones);
 }
 
@@ -725,8 +749,8 @@ function actualizarToppings() {
   const saldos = restantesPedido();
   const incluidos = varianteLinea(linea)?.incluidos || 0;
   id('toppings-incluidos').hidden = !incluidos;
-  id('toppings-incluidos').textContent = plural(incluidos, 'topping incluido', 'toppings incluidos');
-  for (const grupo of toppingsForm.querySelectorAll('fieldset')) {
+  id('toppings-incluidos').textContent = plural(incluidos, 'opción incluida', 'opciones incluidas');
+  for (const grupo of id('toppings-lista').querySelectorAll('fieldset')) {
     const marcados = grupo.querySelectorAll('input:checked').length;
     for (const campo of grupo.querySelectorAll('input')) {
       const clave = Number(campo.value);
@@ -742,22 +766,27 @@ function actualizarToppings() {
 
 function abrirToppings(producto) {
   heladoPersonalizado = producto;
-  id('toppings-titulo').textContent = `Personaliza ${producto.nombre}`;
+  id('toppings-titulo').textContent = producto.nombre;
   const saldos = restantesPedido();
+  const disponibles = producto.variantes.filter(v => hayStock(lineaBase(producto.id, v.id), saldos));
+  const inicial = disponibles.find(v => v.principal) || disponibles[0];
   varianteSelect.replaceChildren(...producto.variantes.map(variante => {
-    const disponible = hayStock(lineaBase(producto.id, variante.id), saldos);
-    const opcion = new Option(`${variante.nombre} · ${usd(variante.precio)}${disponible ? '' : ' · Agotado'}`, variante.id);
-    opcion.disabled = !disponible;
+    const opcion = elemento('label', '', 'presentacion');
+    const campo = elemento('input');
+    campo.type = 'radio';
+    campo.name = 'presentacion';
+    campo.value = variante.id;
+    campo.checked = variante === inicial;
+    campo.disabled = !disponibles.includes(variante);
+    opcion.append(campo, elemento('span', variante.nombre), elemento('strong', campo.disabled ? 'Agotado' : usd(variante.precio)));
     return opcion;
   }));
-  const principal = producto.variantes.find(v => v.principal && hayStock(lineaBase(producto.id, v.id), saldos));
-  if (principal) varianteSelect.value = principal.id;
-  else varianteSelect.selectedIndex = [...varianteSelect.options].findIndex(opcion => !opcion.disabled);
   id('variante-campo').hidden = producto.variantes.length <= 1;
   const grupos = producto.grupos.map(grupo => {
     const filaGrupo = elemento('fieldset', '', 'toppings-field');
     filaGrupo.dataset.max = grupo.max;
-    const limite = grupo.min ? ` · ${grupo.min} a ${grupo.max}` : ` · hasta ${grupo.max}`;
+    const limite = grupo.min === grupo.max ? ` · elige ${grupo.min}`
+      : grupo.min ? ` · elige de ${grupo.min} a ${grupo.max}` : ` · hasta ${grupo.max}`;
     filaGrupo.append(elemento('legend', grupo.nombre + limite));
     for (const extra of grupo.opciones) {
       const fila = elemento('label', '', 'topping-option');
@@ -801,13 +830,15 @@ function renderizarAdmin() {
     nombre.append(productoCelda);
     const disponibilidad = elemento('td');
     const porciones = porcionesDisponibles(producto);
-    const textoEstado = !producto.activo ? 'Oculto' : porciones === 0 ? 'Agotado' : producto.tipo === 'topping' ? 'Como extra' : 'Disponible';
-    disponibilidad.append(elemento('span', textoEstado, `pill${producto.activo ? porciones === 0 ? ' low' : ' available' : ''}`));
+    const textoEstado = !producto.activo ? (producto.precio ? 'Inactivo' : 'Precio pendiente')
+      : producto.tipo === 'topping' ? 'Como extra' : !producto.visible_en_menu ? 'Fuera del menú'
+        : porciones === 0 ? 'Agotado' : 'Disponible';
+    disponibilidad.append(elemento('span', textoEstado, `pill${textoEstado === 'Disponible' ? ' available' : porciones === 0 ? ' low' : ''}`));
     const accion = elemento('td', '', 'table-action');
     const editar = boton('Editar', 'secondary', () => abrirProducto(producto));
     editar.setAttribute('aria-label', `Editar ${producto.nombre}`);
     accion.append(editar);
-    fila.append(nombre, elemento('td', producto.categoria), elemento('td', usd(producto.precio)), disponibilidad,
+    fila.append(nombre, elemento('td', producto.categoria), elemento('td', producto.precio ? usd(producto.precio) : '—'), disponibilidad,
       elemento('td', porciones ?? 'Sin receta'), accion);
     return fila;
   });
@@ -851,11 +882,13 @@ function abrirProducto(producto) {
   const campos = formularioProducto.elements;
   campos.nombre.value = producto?.nombre || '';
   campos.categoria.value = producto?.categoria || '';
-  campos.precio.value = producto ? decimal(producto.precio) : '';
+  campos.subcategoria.value = producto?.subcategoria || '';
+  campos.precio.value = producto?.precio ? decimal(producto.precio) : '';
   campos.codigo.value = producto?.codigo || '';
   campos.tarifa.value = producto?.tarifa || '';
   campos.control.value = producto?.control || 'receta';
   campos.activo.checked = producto?.activo ?? true;
+  campos.visible_en_menu.checked = producto?.visible_en_menu ?? true;
   campos.tipo.value = producto?.tipo || 'regular';
   editorReceta.replaceChildren();
   for (const ingrediente of producto?.receta || []) agregarIngrediente(ingrediente);
@@ -890,6 +923,7 @@ formularioProducto.addEventListener('submit', async evento => {
   try {
     const producto = await solicitar(actual?.url || app.dataset.catalogo, {
       nombre: campos.nombre.value, categoria: campos.categoria.value, precio, activo: campos.activo.checked,
+      subcategoria: campos.subcategoria.value, visible_en_menu: campos.visible_en_menu.checked,
       tipo: campos.tipo.value, receta, codigo: campos.codigo.value, tarifa: campos.tarifa.value, control: campos.control.value,
     });
     productos.set(producto.id, producto);
@@ -1080,7 +1114,7 @@ formularioAjustes.addEventListener('submit', async evento => {
   try {
     Object.assign(config, await solicitar(app.dataset.ajustes, {
       negocio: campos.negocio.value, terminal: campos.terminal.value, pago_predeterminado: campos.pago_predeterminado.value,
-      impresion_automatica: campos.impresion_automatica.checked, descuento_maximo: campos.descuento_maximo.valueAsNumber,
+      descuento_maximo: campos.descuento_maximo.valueAsNumber,
       aviso_privacidad: campos.aviso_privacidad.value,
     }));
     campos.negocio.value = config.negocio;

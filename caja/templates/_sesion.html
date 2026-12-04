@@ -1,10 +1,13 @@
 {% load static %}{% if sesion_ctx %}<div class="sesion-barra">
+  {% if compacta %}<details class="sesion-menu"><summary aria-label="Opciones de {{ sesion_ctx.operador.nombre }}">{% endif %}
   <span class="sesion-operador"><span class="avatar" aria-hidden="true">{{ sesion_ctx.operador.nombre|first|upper }}</span><span><strong>{{ sesion_ctx.operador.nombre }}</strong><small>{{ sesion_ctx.operador.get_rol_display }} · {{ sesion_ctx.punto.descripcion }}</small></span></span>
+  {% if compacta %}</summary>{% endif %}
   <form method="post" action="{% url 'salir' %}" class="sesion-acciones">{% csrf_token %}
     <a class="text-button" href="{% url 'cambiar_clave' %}">Mi clave</a>
     <button class="secondary" type="submit" name="motivo" value="cambiar" title="Deja la sesión lista para que otra persona ingrese con su PIN">Cambiar operador</button>
     <button class="text-button" type="submit" name="motivo" value="salir">Salir</button>
   </form>
+  {% if compacta %}</details>{% endif %}
   <form method="post" action="{% url 'salir' %}" id="sesion-inactividad" hidden>{% csrf_token %}<input type="hidden" name="motivo" value="inactividad"></form>
 </div>
 {% if inactividad_minutos %}<script defer src="{% static 'caja/sesion.js' %}" data-minutos="{{ inactividad_minutos }}" data-pulso="{% url 'pulso_sesion' %}" data-ingreso="{% url 'ingresar' %}"></script>{% endif %}{% endif %}

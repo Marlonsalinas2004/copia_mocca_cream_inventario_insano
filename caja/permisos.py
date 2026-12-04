@@ -29,7 +29,6 @@ PERMISOS = {
     'reportes.ver': 'Ver los reportes de ventas del local',
     'pedidos.preparar': 'Gestionar borradores y la preparación de pedidos',
     'comprobantes.ver': 'Consultar comprobantes electrónicos y su XML',
-    'comprobantes.gestionar': 'Reintentar, simular envíos y enviar comprobantes por correo',
     'comprobante.anular': 'Anular facturas con nota de crédito',
     'inventario.ver': 'Consultar existencias y movimientos de inventario',
     'inventario.mover': 'Crear insumos, registrar reposiciones y cambiar mínimos',
@@ -52,12 +51,12 @@ PERMISOS_POR_ROL = {
     R.SUPERVISOR: frozenset({
         'venta.cobrar', 'venta.borrador', 'venta.descuento_alto', 'ventas.ver_local',
         'caja.turno', 'caja.salida', 'caja.diferencia', 'caja.cierre_dia', 'reportes.ver',
-        'pedidos.preparar', 'comprobantes.ver', 'comprobantes.gestionar', 'comprobante.anular',
+        'pedidos.preparar', 'comprobantes.ver', 'comprobante.anular',
         'inventario.ver', 'inventario.mover', 'inventario.ajuste', 'compras.registrar', 'clientes.ver',
     }),
     R.CAJA: frozenset({
         'venta.cobrar', 'venta.borrador', 'ventas.ver_punto', 'caja.turno',
-        'pedidos.preparar', 'comprobantes.ver', 'comprobantes.gestionar',
+        'pedidos.preparar', 'comprobantes.ver',
     }),
     R.BODEGA: frozenset({'inventario.ver', 'inventario.mover', 'compras.registrar'}),
 }

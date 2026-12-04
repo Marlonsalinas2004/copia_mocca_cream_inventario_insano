@@ -14,7 +14,7 @@ class Command(BaseCommand):
     help = 'Asigna una clave temporal a un operador y lo desbloquea. Sirve para recuperar el acceso de Administración.'
 
     def add_arguments(self, parser):
-        parser.add_argument('usuario', help='Usuario del operador, por ejemplo demo.')
+        parser.add_argument('usuario', help='Usuario del operador, por ejemplo admin.')
 
     def handle(self, *args, usuario, **options):
         operador = Operador.objects.filter(usuario=usuario).first()

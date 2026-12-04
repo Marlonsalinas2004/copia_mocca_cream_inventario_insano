@@ -8,7 +8,7 @@ REDES_PRIVADAS = tuple(IPv4Network(red) for red in ('10.0.0.0/8', '172.16.0.0/12
 
 
 class Command(BaseCommand):
-    help = 'Abre la demo para una tablet en la misma red local.'
+    help = 'Abre la caja para una tablet en la misma red local.'
 
     def add_arguments(self, parser):
         parser.add_argument('direccion', type=IPv4Address, help='IPv4 privada de la computadora con Django.')

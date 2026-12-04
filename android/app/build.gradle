@@ -1,0 +1,56 @@
+plugins {
+    id("com.android.application") version "8.9.2"
+    id("com.chaquo.python") version "17.2.0"
+}
+
+def heladeria = rootProject.projectDir.parentFile
+def buildInterpreter = providers.gradleProperty("moccaBuildPython")
+def windowsVenv = new File(heladeria, ".venv/Scripts/python.exe")
+def targetAbi = providers.gradleProperty("moccaAbi").getOrElse("arm64-v8a")
+def cajaPython = layout.buildDirectory.dir("cajaPython")
+def prepareCaja = tasks.register("prepareCaja", Sync) {
+    from(new File(heladeria, "caja")) {
+        into("caja")
+        exclude("__pycache__/**", "**/__pycache__/**", "**/test_*.py", "apoyo_pruebas.py")
+    }
+    into(cajaPython)
+}
+
+android {
+    namespace "ec.moccacream.caja"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "ec.moccacream.caja"
+        minSdk 24
+        targetSdk 34
+        versionCode 4
+        versionName "1.0-local"
+        ndk {
+            abiFilters targetAbi
+        }
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version = "3.12"
+        if (buildInterpreter.isPresent()) {
+            buildPython(buildInterpreter.get())
+        } else if (windowsVenv.isFile()) {
+            buildPython(windowsVenv.absolutePath)
+        }
+        extractPackages("caja")
+        pip {
+            install("-r", new File(heladeria, "requirements.txt").absolutePath)
+            install("tzdata")
+        }
+    }
+    sourceSets.getByName("main") {
+        srcDir(cajaPython.get().asFile)
+    }
+}
+
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("PythonSources") }.configureEach {
+    dependsOn(prepareCaja)
+}

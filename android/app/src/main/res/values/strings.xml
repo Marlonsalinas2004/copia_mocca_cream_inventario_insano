@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">MoccaCream</string>
+    <string name="starting">Abriendo la caja…</string>
+    <string name="startup_error">No se pudo abrir la caja. Cierra la aplicación e inténtalo de nuevo.</string>
+    <string name="receipt">Comprobante MoccaCream</string>
+    <string name="document_saved">Archivo guardado.</string>
+    <string name="document_save_error">No se pudo guardar el archivo.</string>
+</resources>

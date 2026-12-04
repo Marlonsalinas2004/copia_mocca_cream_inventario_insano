@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual">
   <title>Finanzas | {{ ctx.empresa }}</title>
-  <link rel="stylesheet" href="{% static 'caja/caja.css' %}?v=moccacream-crema">
-  <link rel="stylesheet" href="{% static 'caja/finanzas.css' %}?v=moccacream">
-  <link rel="stylesheet" href="{% static 'caja/tablet.css' %}?v=moccacream-crema">
-  <link rel="stylesheet" href="{% static 'caja/acceso.css' %}?v=permisos-1">
+  <link rel="stylesheet" href="{% static 'caja/caja.css' %}?v=menu-tablet-1">
+  <link rel="stylesheet" href="{% static 'caja/finanzas.css' %}?v=cabecera-tablet-1">
+  <link rel="stylesheet" href="{% static 'caja/tablet.css' %}?v=menu-tablet-1">
+  <link rel="stylesheet" href="{% static 'caja/acceso.css' %}?v=menu-tablet-1">
   <meta name="theme-color" content="#47291f">
   <link rel="icon" type="image/png" href="{% static 'caja/moccacream-icon.png' %}">
 </head>
@@ -21,9 +21,15 @@
     {% else %}
     <span class="fin-icon"><svg aria-hidden="true"><use href="#i-finanzas"/></svg></span>
     {% endif %}
-    <div><h1>Finanzas</h1><p class="muted">{{ ctx.empresa }} · {{ ctx.local.nombre }}</p></div>
+    <div>
+      <h1>Finanzas</h1>
+      <p class="muted">{{ ctx.empresa }} · {{ ctx.local.nombre }}</p>
+    </div>
   </div>
-  <div class="top-meta"><span class="demo-badge"><i></i> Modo demo</span><a class="secondary" href="{% url 'caja' %}">Punto de venta</a>{% include '_sesion.html' %}</div>
+  <div class="top-meta gestion-top-acciones fin-top-acciones">
+    <a class="primary" href="{% url 'caja' %}"><svg aria-hidden="true"><use href="#i-grid"/></svg> Ir a la caja</a>
+    {% include '_sesion.html' with compacta=True %}
+  </div>
 </header>
 <main class="gestion finanzas">
   <nav class="fin-navegacion" aria-label="Áreas de Finanzas">
@@ -135,7 +141,7 @@
     <section class="surface gestion-box"><h2>Por medio de pago</h2><div class="table-wrap"><table><thead><tr><th>Medio</th><th>Cobrado</th><th>Devuelto</th><th>Neto</th></tr></thead><tbody>
       {% for pago in pagos %}<tr><th scope="row">{{ pago.nombre }}</th><td>{{ pago.cobrado|usd }}</td><td>{{ pago.devuelto|usd }}</td><td>{{ pago.neto|usd }}</td></tr>{% empty %}<tr><td class="table-empty" colspan="4">No hubo cobros ni devoluciones en este período.</td></tr>{% endfor %}
     </tbody></table></div></section>
-    <section class="surface gestion-box"><h2>Detalle de los cobros</h2><dl class="fin-apuntes"><div><dt>IVA demo</dt><dd>{{ totales.iva|usd }}</dd></div><div><dt>Descuentos aplicados</dt><dd>{{ totales.descuento|usd }}</dd></div><div><dt>Propinas registradas</dt><dd>{{ totales.propina|usd }}</dd></div></dl></section>
+    <section class="surface gestion-box"><h2>Detalle de los cobros</h2><dl class="fin-apuntes"><div><dt>IVA registrado</dt><dd>{{ totales.iva|usd }}</dd></div><div><dt>Descuentos aplicados</dt><dd>{{ totales.descuento|usd }}</dd></div><div><dt>Propinas registradas</dt><dd>{{ totales.propina|usd }}</dd></div></dl></section>
   </div>
   <section class="surface gestion-box"><h2>Ventas por {% if periodo == 'anual' %}mes{% else %}día{% endif %}</h2><div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Ventas</th><th>Cobrado</th><th>Devuelto</th><th>Neto</th></tr></thead><tbody>
     {% for fila in filas %}<tr><th scope="row">{% if periodo == 'anual' %}{{ fila.dia|date:'F Y' }}{% else %}{{ fila.dia|date:'d/m/Y' }}{% endif %}</th><td>{{ fila.ventas }}</td><td>{{ fila.cobrado|usd }}</td><td>{{ fila.devuelto|usd }}</td><td>{{ fila.neto|usd }}</td></tr>{% endfor %}

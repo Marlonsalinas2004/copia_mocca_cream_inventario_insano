@@ -60,7 +60,8 @@ def registro_periodo(ctx, periodo, inicio, fin):
     )
     notas = ComprobanteElectronico.objects.filter(
         venta__empresa=ctx.empresa, punto__local=ctx.local, fecha_emision__gte=inicio, fecha_emision__lt=fin,
-        tipo=ComprobanteElectronico.Tipo.NOTA, estado_sri='autorizado', venta__estado=Venta.Estado.ANULADA,
+        tipo=ComprobanteElectronico.Tipo.NOTA, estado_sri__in=(ComprobanteElectronico.INTERNO, 'autorizado'),
+        venta__estado=Venta.Estado.ANULADA,
     )
     diarios = ventas.annotate(dia=TruncDate('fecha', tzinfo=zona)).values('dia').annotate(
         ventas=Count('pk'), cobrado=Sum('total_centavos'), iva=Sum('iva'), descuento=Sum('descuento'), propina=Sum('propina'),

@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 from django.test import TestCase
 from django.utils import timezone
 
-from .apoyo_pruebas import ingresar
+from .apoyo_pruebas import ingresar, preparar_caja_prueba
 from .finanzas import limites_periodo
 from .models import (
     CierreDiario, ComprobanteElectronico, FormaPago, Local, MovimientoCaja, Pago,
@@ -16,10 +16,11 @@ from .models import (
 
 class FinanzasTest(TestCase):
     def setUp(self):
+        preparar_caja_prueba()
         self.punto = PuntoEmision.objects.get(pk=1)
         self.turno = SesionCaja.objects.get(punto=self.punto, fecha_cierre__isnull=True)
         self.hoy = timezone.localdate()
-        ingresar(self.client, 'demo')
+        ingresar(self.client, 'admin')
 
     def operar(self, accion, fecha=None, **datos):
         return self.client.post('/finanzas/', {'accion': accion, 'fecha_operativa': fecha or self.hoy, **datos})
@@ -83,8 +84,8 @@ class FinanzasTest(TestCase):
         venta_en(self.punto, datetime(2026, 11, 30, 0, 2, tzinfo=zona), 150)
         venta_en(self.punto, datetime(2026, 12, 1, 0, 30, tzinfo=zona), 160)
         ComprobanteElectronico.objects.create(venta=anulada, punto=self.punto, tipo='04', secuencial=1,
-                                             fecha_emision=date(2026, 12, 1), clave_acceso='DEMO-DEV',
-                                             estado_sri='autorizado', valor_total=350)
+                                             fecha_emision=date(2026, 12, 1), clave_acceso='LOCAL-DEV',
+                                             estado_sri=ComprobanteElectronico.INTERNO, valor_total=350)
         local = Local.objects.create(empresa=self.punto.local.empresa, codigo='002', nombre='Otro local', direccion='Demo')
         segundo = PuntoEmision.objects.create(local=local, codigo='001', descripcion='Caja del otro local')
         venta_en(segundo, datetime(2026, 12, 1, 12, tzinfo=zona), 10000)

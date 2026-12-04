@@ -2,13 +2,15 @@ import re
 import time
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 from uuid import UUID, uuid4
 
 from django import forms
+from django.conf import settings
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Count, Sum
-from django.http import JsonResponse
+from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.utils import timezone
@@ -31,8 +33,10 @@ from .ventas import calcular_importes, confirmar_venta, identificador_valido, ob
 class FormularioProducto(forms.Form):
     nombre = forms.CharField(max_length=80)
     categoria = forms.CharField(max_length=40)
+    subcategoria = forms.CharField(max_length=40, required=False)
     precio = forms.IntegerField(min_value=1, max_value=99999)
     activo = forms.BooleanField(required=False)
+    visible_en_menu = forms.BooleanField(required=False)
     tipo = forms.ChoiceField(choices=TipoProducto.choices, required=False)
     codigo = forms.CharField(max_length=25, required=False)
     tarifa = forms.ModelChoiceField(queryset=TarifaIVA.objects.all(), required=False)
@@ -42,7 +46,7 @@ class FormularioProducto(forms.Form):
 class FormularioConfiguracion(forms.ModelForm):
     class Meta:
         model = Configuracion
-        fields = ['negocio', 'terminal', 'pago_predeterminado', 'impresion_automatica', 'descuento_maximo', 'aviso_privacidad']
+        fields = ['negocio', 'terminal', 'pago_predeterminado', 'descuento_maximo', 'aviso_privacidad']
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -57,6 +61,26 @@ def medios_activos():
 
 def configuracion():
     return Configuracion.objects.filter(pk=1).first() or Configuracion(pk=1)
+
+
+def respaldo_anterior():
+    ruta = settings.HELADERIA_RESPALDO_ANTERIOR
+    return Path(ruta) if ruta else None
+
+
+@never_cache
+@require_GET
+@requiere('ajustes.editar')
+def descargar_respaldo_anterior(request):
+    ruta = respaldo_anterior()
+    if ruta is None:
+        raise Http404
+    try:
+        archivo = ruta.open('rb')
+    except FileNotFoundError as exc:
+        raise Http404 from exc
+    return FileResponse(archivo, as_attachment=True, filename='MoccaCream-respaldo-anterior.sqlite3',
+                        content_type='application/vnd.sqlite3')
 
 
 def datos_configuracion(config):
@@ -82,6 +106,7 @@ def datos_producto(producto):
     return {
         'id': producto.pk, 'nombre': producto.nombre, 'categoria': producto.familia.nombre if producto.familia else producto.categoria,
         'precio': producto.precio_centavos, 'activo': producto.activo, 'categoria_activa': bool(producto.familia and producto.familia.activo),
+        'subcategoria': producto.subcategoria, 'visible_en_menu': producto.visible_en_menu,
         'tipo': producto.tipo, 'codigo': producto.codigo, 'tarifa': producto.tarifa_id,
         'control': producto.control_inventario,
         'receta': datos_receta(producto.receta.all()), 'grupos': grupos,
@@ -122,6 +147,7 @@ def caja(request):
         'config': config, 'config_json': datos_configuracion(config), 'borrador': datos_borrador(borrador) if borrador else None,
         'permisos_lista': sorted(permisos_de(ctx.operador)),
         'acceso_gestion': any(ctx.puede(permiso) for _, _, permiso in SECCIONES_GESTION),
+        'respaldo_disponible': ctx.puede('ajustes.editar') and (ruta := respaldo_anterior()) is not None and ruta.is_file(),
     })
 
 
@@ -188,6 +214,10 @@ def guardar_producto(request, ctx, producto):
     precio_anterior = producto.precio_centavos if producto.pk else None
     activo_anterior = producto.activo if producto.pk else None
     producto.nombre = datos['nombre']
+    if 'subcategoria' in entrada:
+        producto.subcategoria = datos['subcategoria']
+    if 'visible_en_menu' in entrada:
+        producto.visible_en_menu = datos['visible_en_menu']
     producto.categoria = familia.nombre
     producto.familia = familia
     producto.precio_centavos = datos['precio']
@@ -201,7 +231,7 @@ def guardar_producto(request, ctx, producto):
     if not producto.codigo:
         producto.codigo = f'P{producto.pk:04}'
         if Producto.objects.filter(empresa=ctx.empresa, codigo=producto.codigo).exclude(pk=producto.pk).exists():
-            producto.codigo = f'DEMO-{producto.pk}'
+            producto.codigo = f'LOCAL-{producto.pk}'
         producto.save(update_fields=['codigo'])
     Variante.objects.update_or_create(producto=producto, principal=True,
                                       defaults={'precio_centavos': producto.precio_centavos}, create_defaults={
@@ -407,4 +437,4 @@ def ride(request, token):
 def imprimir(request, token):
     factura = get_object_or_404(Factura, venta__in=ventas_visibles(contexto(request)), venta__token=token)
     Impresion.objects.create(factura=factura)
-    return JsonResponse({'estado': 'simulada'})
+    return JsonResponse({'estado': 'solicitada'})

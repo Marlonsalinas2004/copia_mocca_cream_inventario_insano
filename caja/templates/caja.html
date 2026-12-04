@@ -6,9 +6,9 @@
   <meta name="theme-color" content="#47291f">
   <title>{{ config.negocio }} | Punto de venta</title>
   <link rel="icon" type="image/png" href="{% static 'caja/moccacream-icon.png' %}">
-  <link rel="stylesheet" href="{% static 'caja/caja.css' %}?v=moccacream-crema">
-  <link rel="stylesheet" href="{% static 'caja/tablet.css' %}?v=moccacream-crema">
-  <link rel="stylesheet" href="{% static 'caja/acceso.css' %}?v=permisos-1">
+  <link rel="stylesheet" href="{% static 'caja/caja.css' %}?v=menu-tablet-1">
+  <link rel="stylesheet" href="{% static 'caja/tablet.css' %}?v=menu-tablet-1">
+  <link rel="stylesheet" href="{% static 'caja/acceso.css' %}?v=menu-tablet-1">
 </head>
 <body>
 {% include 'iconos.html' %}
@@ -22,12 +22,13 @@
       <span class="brand-details"><strong id="marca">{{ config.negocio }}</strong><small id="terminal">{{ config.terminal }}</small></span>
     </a>
     <nav class="nav" aria-label="Módulos de la caja">
-      {% if 'venta.cobrar' in permisos %}<a href="#venta" data-module="venta"><svg aria-hidden="true"><use href="#i-grid"/></svg><span>Punto de venta</span></a>{% endif %}
-      {% if 'productos.editar' in permisos %}<a href="#productos" data-module="productos"><svg aria-hidden="true"><use href="#i-helado"/></svg><span>Productos</span></a>{% endif %}
-      {% if 'inventario.ver' in permisos %}<a href="#inventario" data-module="inventario"><svg aria-hidden="true"><use href="#i-inventario"/></svg><span>Inventario</span></a>{% endif %}
-      {% if 'ventas.ver_punto' in permisos or 'ventas.ver_local' in permisos %}<a href="#historial" data-module="historial"><svg aria-hidden="true"><use href="#i-recibo"/></svg><span>Historial</span></a>{% endif %}
-      {% if 'caja.turno' in permisos or 'reportes.ver' in permisos %}<a href="{% url 'finanzas' %}"><svg aria-hidden="true"><use href="#i-finanzas"/></svg><span>Finanzas</span></a>{% endif %}
-      {% if 'ajustes.editar' in permisos %}<a href="#ajustes" data-module="ajustes"><svg aria-hidden="true"><use href="#i-ajustes"/></svg><span>Ajustes</span></a>{% endif %}
+      {% if 'venta.cobrar' in permisos %}<a href="#venta" data-module="venta" aria-label="Punto de venta" title="Punto de venta"><svg aria-hidden="true"><use href="#i-grid"/></svg><span>Venta</span></a>{% endif %}
+      {% if 'ventas.ver_punto' in permisos or 'ventas.ver_local' in permisos %}<a href="#historial" data-module="historial" title="Historial"><svg aria-hidden="true"><use href="#i-recibo"/></svg><span>Historial</span></a>{% endif %}
+      {% if 'caja.turno' in permisos or 'reportes.ver' in permisos %}<a href="{% url 'finanzas' %}" title="Finanzas"><svg aria-hidden="true"><use href="#i-finanzas"/></svg><span>Finanzas</span></a>{% endif %}
+      {% if 'productos.editar' in permisos %}<a href="#productos" data-module="productos" title="Productos"><svg aria-hidden="true"><use href="#i-helado"/></svg><span>Productos</span></a>{% endif %}
+      {% if 'inventario.ver' in permisos %}<a href="#inventario" data-module="inventario" title="Inventario"><svg aria-hidden="true"><use href="#i-inventario"/></svg><span>Inventario</span></a>{% endif %}
+      {% if acceso_gestion %}<a href="{% url 'gestion' %}" title="Gestión"><svg aria-hidden="true"><use href="#i-gestion"/></svg><span>Gestión</span></a>{% endif %}
+      {% if 'ajustes.editar' in permisos %}<a href="#ajustes" data-module="ajustes" title="Ajustes"><svg aria-hidden="true"><use href="#i-ajustes"/></svg><span>Ajustes</span></a>{% endif %}
     </nav>
     <div class="sidebar-foot"><span class="avatar" aria-hidden="true">{{ contexto.operador.nombre|first }}</span><div><strong>{{ contexto.operador.nombre }}</strong><small>{{ contexto.operador.get_rol_display }} · {{ contexto.local.nombre }}</small></div></div>
   </aside>
@@ -35,22 +36,20 @@
   <main class="workspace" id="contenido" tabindex="-1">
     <header class="topbar">
       <div class="topbar-heading"><img class="mobile-brand" src="{% static 'caja/moccacream-logo.png' %}" width="132" height="44" alt="MoccaCream"><h1 id="titulo-modulo">Punto de venta</h1></div>
-      <div class="top-meta">{% if acceso_gestion %}<a class="secondary" href="{% url 'gestion' %}">Gestión</a>{% endif %}<span class="fecha" id="fecha-actual"></span><span class="demo-badge"><i></i> Modo demo</span>{% include '_sesion.html' %}</div>
+      <div class="top-meta"><span class="fecha" id="fecha-actual"></span>{% include '_sesion.html' with compacta=True %}</div>
     </header>
-    <noscript><p class="notice error">Activa JavaScript para usar la caja de demostración.</p></noscript>
+    <noscript><p class="notice error">Activa JavaScript para usar la caja.</p></noscript>
 
     <section class="pos" id="module-venta" aria-label="Punto de venta">
       <div class="catalogo">
-        <div class="hero">
-          <div class="hero-copy"><span><svg aria-hidden="true"><use href="#i-helado"/></svg> Nueva venta</span><h2>Arma el pedido</h2><p>Helados con toppings, batidos y bebidas calientes.</p></div>
-          <div class="hero-photo" aria-hidden="true"></div>
+        <div class="catalogo-toolbar">
+          <div class="catalogo-head">
+            <div><h2>Menú</h2><p id="catalogo-cuenta" role="status"></p></div>
+            <label class="search"><svg aria-hidden="true"><use href="#i-buscar"/></svg><span class="sr-only">Buscar producto</span><input id="busqueda" type="search" placeholder="Buscar producto…" autocomplete="off"></label>
+          </div>
+          <div class="categorias" id="categorias" role="group" aria-label="Filtrar por categoría"></div>
         </div>
-        <div class="catalogo-head">
-          <div><h2>Catálogo</h2><p id="catalogo-cuenta"></p></div>
-          <label class="search"><svg aria-hidden="true"><use href="#i-buscar"/></svg><span class="sr-only">Buscar producto</span><input id="busqueda" type="search" placeholder="Buscar producto…" autocomplete="off"></label>
-        </div>
-        <div class="categorias" id="categorias" role="group" aria-label="Filtrar por categoría"></div>
-        <div class="product-grid" id="productos"></div>
+        <div class="catalogo-contenido" id="productos"></div>
         <button class="primary mobile-order" id="ver-orden" type="button" aria-haspopup="dialog" aria-controls="orden-dialogo" hidden><svg aria-hidden="true"><use href="#i-bolsa"/></svg><span id="orden-acceso-texto">Ver orden</span><span id="orden-acceso-cantidad" class="mobile-order-cuenta" hidden></span><strong>$0,00</strong></button>
       </div>
 
@@ -104,8 +103,8 @@
         <a class="receipt-link" id="ride" target="_blank" rel="noopener" hidden><svg aria-hidden="true"><use href="#i-recibo"/></svg> Ver comprobante</a>
         </div>
         <div class="pedido-acciones">
-          <button class="primary cobrar" id="boton-cobrar" type="submit" form="cobro" disabled><svg aria-hidden="true"><use href="#i-cobrar"/></svg><span>Cobrar en demo</span></button>
-          <div class="pedido-acciones-secundarias"><button class="text-button guardar-borrador" id="guardar-borrador" type="button" hidden>Guardar borrador</button><p class="pedido-foot"><svg aria-hidden="true"><use href="#i-info"/></svg> Transacción simulada</p></div>
+          <button class="primary cobrar" id="boton-cobrar" type="submit" form="cobro" disabled><svg aria-hidden="true"><use href="#i-cobrar"/></svg><span>Registrar cobro</span></button>
+          <div class="pedido-acciones-secundarias"><button class="text-button guardar-borrador" id="guardar-borrador" type="button" hidden>Guardar borrador</button></div>
         </div>
       </aside>
     </section>
@@ -131,7 +130,7 @@
     </section>
 
     <section id="module-historial" hidden>
-      <div class="section-head"><div><h2>Historial de ventas</h2><p>Consulta las operaciones y abre cualquier comprobante de demostración.</p></div></div>
+      <div class="section-head"><div><h2>Historial de ventas</h2><p>Consulta las operaciones y abre sus comprobantes internos.</p></div></div>
       <div class="stats"><article class="surface stat"><span>Ventas de hoy</span><strong id="ventas-hoy">—</strong></article><article class="surface stat"><span>Total cobrado hoy</span><strong id="total-hoy">—</strong></article></div>
       <div class="surface">
         <form id="filtros" class="table-tools filters">
@@ -146,13 +145,12 @@
     </section>
 
     <section id="module-ajustes" hidden>
-      <div class="section-head"><div><h2>Configuración de la caja</h2><p>Personaliza esta sesión de demostración y sus comprobantes.</p></div></div>
+      <div class="section-head"><div><h2>Configuración de la caja</h2></div></div>
       <form id="ajustes" class="surface config-form">
         <h3>Datos del negocio</h3>
         <div class="form-grid"><label>Nombre del negocio<input name="negocio" maxlength="80" value="{{ config.negocio }}" required></label><label>Nombre de la caja<input name="terminal" maxlength="40" value="{{ config.terminal }}" required></label></div>
         <h3>Preferencias de cobro</h3>
         <label>Medio de pago predeterminado<select name="pago_predeterminado">{% for codigo, etiqueta in metodos %}<option value="{{ codigo }}" {% if config.pago_predeterminado == codigo %}selected{% endif %}>{{ etiqueta }}</option>{% endfor %}</select></label>
-        <label class="checkbox"><input name="impresion_automatica" type="checkbox" {% if config.impresion_automatica %}checked{% endif %}><span>Registrar impresión simulada al cobrar</span></label>
         <h3>Controles</h3>
         <label>Descuento máximo sin autorización (%)<input name="descuento_maximo" type="number" min="0" max="100" step="1" value="{{ config.descuento_maximo }}" required></label>
         <p class="muted">Un descuento mayor necesita el usuario y la clave o PIN de una persona de Supervisión.</p>
@@ -161,6 +159,12 @@
         <p class="muted">Se imprime en los comprobantes con datos del cliente. Cada comprobante conserva el texto vigente al cobrar.</p>
         <div class="form-actions"><button class="primary" type="submit">Guardar ajustes</button><p id="ajustes-estado" class="notice" role="status" hidden></p></div>
       </form>
+      {% if respaldo_disponible %}
+      <section class="surface config-form">
+        <div><h3>Respaldo de la versión anterior</h3><p class="muted">Guarda una copia de las ventas y los demás datos de la base anterior.</p></div>
+        <div><a class="secondary" href="{% url 'respaldo_anterior' %}">Guardar respaldo anterior</a></div>
+      </section>
+      {% endif %}
     </section>
   </main>
 </div>
@@ -171,11 +175,13 @@
     <div class="dialog-head"><h2 id="producto-titulo">Nuevo producto</h2><button class="icon-button" type="button" id="cerrar-producto" aria-label="Cerrar"><svg aria-hidden="true"><use href="#i-cerrar"/></svg></button></div>
     <label>Nombre<input name="nombre" maxlength="80" required autofocus></label>
     <label>Categoría<input name="categoria" maxlength="40" list="opciones-categoria" required><datalist id="opciones-categoria"></datalist></label>
+    <label>Sección dentro de la categoría (opcional)<input name="subcategoria" maxlength="40"></label>
     <div class="form-grid"><label>Precio (USD)<input name="precio" type="text" inputmode="decimal" placeholder="0,00" maxlength="8" required></label><label>Código<input name="codigo" maxlength="25" placeholder="Automático"></label></div>
-    <label>Tarifa IVA demo<select name="tarifa"><option value="">0 % (predeterminada)</option>{% for tarifa in tarifas %}<option value="{{ tarifa.pk }}">{{ tarifa }}</option>{% endfor %}</select></label>
+    <label>Tarifa IVA<select name="tarifa"><option value="">0 % (predeterminada)</option>{% for tarifa in tarifas %}<option value="{{ tarifa.pk }}">{{ tarifa }}</option>{% endfor %}</select></label>
     <label>Tipo de producto<select name="tipo">{% for valor, etiqueta in tipos_productos %}<option value="{{ valor }}">{{ etiqueta }}</option>{% endfor %}</select></label>
     <label>Control de inventario<select name="control"><option value="receta">Por receta</option><option value="unidad">Por unidad</option></select></label>
-    <label class="checkbox"><input name="activo" type="checkbox" checked> Disponible en caja</label>
+    <label class="checkbox"><input name="activo" type="checkbox" checked> Disponible para la venta</label>
+    <label class="checkbox"><input name="visible_en_menu" type="checkbox" checked> Mostrar en el menú de caja</label>
     <fieldset class="recipe-editor"><legend>Receta por porción</legend><p class="muted">El inventario descuenta estas cantidades al vender.</p><div id="receta-lista"></div><button class="secondary" id="agregar-ingrediente" type="button"><svg aria-hidden="true"><use href="#i-plus"/></svg> Agregar ingrediente</button></fieldset>
     <p id="producto-estado" class="notice" role="status" hidden></p>
     <div class="form-actions"><button class="secondary" type="button" id="cancelar-producto">Cancelar</button><button class="primary" type="submit">Guardar producto</button></div>
@@ -184,7 +190,7 @@
 <dialog id="toppings-modal" aria-labelledby="toppings-titulo">
   <form id="toppings-form">
     <div class="dialog-head"><h2 id="toppings-titulo"></h2><button class="icon-button" id="cerrar-toppings" type="button" aria-label="Cerrar"><svg aria-hidden="true"><use href="#i-cerrar"/></svg></button></div>
-    <label id="variante-campo">Variante<select id="variante-seleccion"></select></label>
+    <fieldset id="variante-campo" class="toppings-field"><legend>Presentación</legend><div id="variante-seleccion" class="presentaciones"></div></fieldset>
     <p class="muted" id="toppings-incluidos" hidden></p>
     <div id="toppings-lista"></div>
     <p id="toppings-estado" class="notice" role="status" hidden></p>
@@ -225,7 +231,7 @@
 {{ config_json|json_script:'config-json' }}
 {{ borrador|json_script:'borrador-json' }}
 {{ permisos_lista|json_script:'permisos-json' }}
-<script defer src="{% static 'caja/caja.js' %}?v=clientes-2"></script>
+<script defer src="{% static 'caja/caja.js' %}?v=operacion-local-1"></script>
 <script defer src="{% static 'caja/tablet.js' %}"></script>
 </body>
 </html>

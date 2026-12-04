@@ -18,13 +18,13 @@ from . import models as m
 from .finanzas import finanzas
 from .inventario import mover_stock
 from .acceso import validar_clave, validar_pin
-from .operaciones import ErrorOperacion, contexto, emitir, redondear, saldo_caja, sesion_abierta, simular_emision
+from .operaciones import ErrorOperacion, contexto, dinero, emitir, redondear, saldo_caja, sesion_abierta
 from .permisos import (PERMISOS, PERMISOS_POR_ROL, SECCIONES_GESTION, Autorizacion, AutorizacionInvalida, RequiereAutorizacion, SinPermiso,
                        auditar, comprobantes_visibles, denegar, requiere, resolver_autorizante)
 
 
 CATALOGOS = {
-    'empresas': ('Empresas', m.Empresa, ['ruc', 'razon_social', 'nombre_comercial', 'direccion_matriz', 'obligado_contabilidad', 'regimen', 'contribuyente_especial', 'agente_retencion', 'ambiente']),
+    'empresas': ('Empresas', m.Empresa, ['ruc', 'razon_social', 'nombre_comercial', 'direccion_matriz', 'obligado_contabilidad', 'regimen', 'contribuyente_especial', 'agente_retencion']),
     'locales': ('Locales', m.Local, ['empresa', 'codigo', 'nombre', 'direccion', 'activo']),
     'puntos': ('Puntos de emisión', m.PuntoEmision, ['local', 'codigo', 'descripcion', 'activo']),
     'operadores': ('Operadores', m.Operador, ['usuario', 'nombre', 'rol', 'local', 'activo', 'empresa', 'debe_cambiar_clave']),
@@ -32,7 +32,7 @@ CATALOGOS = {
     'tipos-identificacion': ('Tipos de identificación', m.TipoIdentificacion, ['codigo_sri', 'nombre']),
     'proveedores': ('Proveedores', m.Proveedor, ['tipo_identificacion', 'identificacion', 'nombre', 'telefono', 'correo', 'activo']),
     'categorias': ('Categorías', m.Categoria, ['nombre', 'orden', 'activo']),
-    'iva': ('Tarifas de IVA demo', m.TarifaIVA, ['codigo_sri', 'porcentaje', 'descripcion']),
+    'iva': ('Tarifas de IVA', m.TarifaIVA, ['codigo_sri', 'porcentaje', 'descripcion']),
     'unidades': ('Unidades de medida', m.UnidadMedida, ['nombre', 'abreviatura']),
     'variantes': ('Variantes', m.Variante, ['producto', 'nombre', 'precio_centavos', 'porcion_base', 'max_sabores', 'toppings_incluidos', 'principal', 'activo']),
     'recetas': ('Recetas de variantes', m.RecetaVariante, ['variante', 'insumo', 'cantidad']),
@@ -103,6 +103,10 @@ def formulario_catalogo(recurso, ctx, datos=None, instancia=None):
     if recurso in ('variantes', 'opciones'):
         campo = 'precio_centavos' if recurso == 'variantes' else 'precio_extra'
         formulario.fields[campo].label = 'Precio en centavos USD'
+    if recurso == 'variantes':
+        formulario.fields['porcion_base'].label = 'Porción base'
+        formulario.fields['max_sabores'].label = 'Máximo de sabores'
+        formulario.fields['toppings_incluidos'].label = 'Opciones incluidas'
     return formulario
 
 
@@ -110,8 +114,8 @@ def validar_catalogo(recurso, formulario, ctx):
     datos = formulario.cleaned_data
     if recurso in ('locales', 'puntos') and not (datos['codigo'].isascii() and len(datos['codigo']) == 3 and datos['codigo'].isdecimal()):
         raise ErrorOperacion('El código debe tener tres dígitos.')
-    if recurso == 'empresas' and not (datos['ruc'].isascii() and len(datos['ruc']) == 13 and datos['ruc'].isdecimal()):
-        raise ErrorOperacion('Ingresa un RUC de 13 dígitos para esta empresa demo.')
+    if recurso == 'empresas' and datos['ruc'] and not re.fullmatch(r'[0-9]{13}', datos['ruc']):
+        raise ErrorOperacion('Ingresa un RUC de 13 dígitos.')
     if recurso == 'iva' and not 0 <= datos['porcentaje'] <= 100:
         raise ErrorOperacion('La tarifa debe estar entre 0 y 100 %.')
     if recurso == 'grupos' and not datos['min_seleccion'] <= datos['max_seleccion'] <= 20:
@@ -125,7 +129,7 @@ def validar_catalogo(recurso, formulario, ctx):
     if recurso == 'operadores':
         validar_operador(formulario, ctx)
     if recurso in ('locales', 'puntos') and formulario.instance.pk == 1 and not datos['activo']:
-        raise ErrorOperacion('El local y el punto inicial deben seguir activos para abrir la demo.')
+        raise ErrorOperacion('El local y el punto inicial deben seguir activos para abrir la caja.')
     if recurso == 'clientes' and (datos['identificacion'] == '9999999999999' or datos['tipo_identificacion'].codigo_sri == '07'
             or m.Cliente.objects.filter(pk=formulario.instance.pk, identificacion='9999999999999').exists()):
         raise ErrorOperacion('El registro de consumidor final se gestiona automáticamente.')
@@ -227,6 +231,10 @@ def guardar_catalogo(recurso, formulario, ctx):
 
 def valor_celda(objeto, campo):
     valor = getattr(objeto, f'get_{campo}_display', lambda: getattr(objeto, campo))()
+    if campo in ('precio_centavos', 'precio_extra'):
+        if campo == 'precio_centavos' and not valor and not objeto.producto.activo:
+            return 'Pendiente'
+        return f'${dinero(valor)}'
     if isinstance(valor, bool):
         return 'Sí' if valor else 'No'
     if hasattr(valor, 'tzinfo'):
@@ -235,6 +243,8 @@ def valor_celda(objeto, campo):
 
 
 def cabecera(formulario, modelo, campo):
+    if campo in ('precio_centavos', 'precio_extra'):
+        return 'Precio (USD)'
     if campo in formulario.fields:
         return formulario.fields[campo].label
     return str(modelo._meta.get_field(campo).verbose_name).capitalize()
@@ -289,27 +299,18 @@ def registrar_compra(ctx, datos, filas):
     return compra
 
 
-ACCIONES_DOCUMENTO = {'reintentar': 'Reintento de autorización', 'enviar': 'Recepción simulada', 'rechazar': 'Rechazo simulado',
-                      'correo': 'Envío por correo simulado'}
-
-
 @transaction.atomic
-def operar_documento(ctx, datos, accion, autorizante=None):
+def anular_venta(ctx, datos, autorizante):
     doc = get_object_or_404(comprobantes_visibles(ctx).select_related('venta', 'punto__local'), pk=datos.get('documento'))
-    if accion in ACCIONES_DOCUMENTO:
-        Autorizacion(ctx).exigir('comprobantes.gestionar')
-        mensaje = operar_estado_documento(doc, accion)
-        auditar(f'comprobante.{accion}', f'{ACCIONES_DOCUMENTO[accion]}: {doc.get_tipo_display()} {doc.numero}.', ctx, comprobante=doc.pk)
-        return mensaje
     venta = doc.venta
     # Separación de funciones: quien registró la venta no puede autorizar su propia anulación.
     responsable = Autorizacion(ctx, autorizante).exigir('comprobante.anular', excluir={venta.operador_id}, motivo=(
-        'Anular una factura requiere la autorización de Supervisión, y no puede darla quien registró la venta.'))
+        'Anular una venta requiere la autorización de Supervisión, y no puede darla quien registró la venta.'))
     motivo = (datos.get('motivo') or '').strip()
-    if doc.tipo != m.ComprobanteElectronico.Tipo.FACTURA or venta.estado == m.Venta.Estado.ANULADA:
-        raise ErrorOperacion('La venta ya tiene una anulación o el documento no es una factura.')
-    if doc.estado_sri != 'autorizado' or not 1 <= len(motivo) <= 300:
-        raise ErrorOperacion('Necesitas una factura autorizada en demo y un motivo para la nota de crédito.')
+    if not doc.admite_anulacion or venta.estado != m.Venta.Estado.EMITIDA:
+        raise ErrorOperacion('El comprobante no corresponde a una venta que pueda anularse.')
+    if not 1 <= len(motivo) <= 300:
+        raise ErrorOperacion('Ingresa un motivo de hasta 300 caracteres para la anulación.')
     if venta.punto_id != ctx.punto.pk:
         raise ErrorOperacion('Selecciona el punto que registró la venta para anularla.')
     efectivo = sum(pago.valor for pago in venta.pagos.filter(forma__codigo=m.MetodoPago.EFECTIVO))
@@ -324,35 +325,10 @@ def operar_documento(ctx, datos, accion, autorizante=None):
     nota = emitir(venta, m.ComprobanteElectronico.Tipo.NOTA, original=doc, motivo=motivo)
     venta.estado = m.Venta.Estado.ANULADA
     venta.save(update_fields=['estado'])
-    auditar('comprobante.anular', f'Factura {doc.numero} anulada con la nota de crédito {nota.numero}: {motivo}', ctx,
+    auditar('comprobante.anular', f'Venta {doc.numero} anulada con el registro {nota.numero}: {motivo}', ctx,
             autorizado_por=responsable, venta=venta.pk, factura=doc.pk, nota=nota.pk, total=venta.total_centavos,
             vendio=venta.operador_id, repuso_inventario=bool(datos.get('reponer')))
-    return f'Nota de crédito demo {nota.numero} registrada.'
-
-
-def operar_estado_documento(doc, accion):
-    if accion == 'reintentar':
-        if doc.estado_sri != 'autorizado':
-            simular_emision(doc)
-        return 'Documento autorizado en la simulación.'
-    if accion in ('enviar', 'rechazar') and doc.venta.estado == m.Venta.Estado.ANULADA:
-        raise ErrorOperacion('Los comprobantes de ventas anuladas conservan su estado.')
-    if accion == 'enviar':
-        doc.estado_sri = 'enviado'
-        doc.intentos += 1
-        doc.numero_autorizacion = ''
-        doc.fecha_autorizacion = None
-        doc.mensajes_sri = 'Recepción de demostración registrada.'
-        doc.save(update_fields=['estado_sri', 'intentos', 'numero_autorizacion', 'fecha_autorizacion', 'mensajes_sri'])
-        return 'Recepción de demostración registrada.'
-    if accion == 'rechazar':
-        simular_emision(doc, 'rechazado')
-        return 'Rechazo de demostración registrado.'
-    if doc.estado_sri != 'autorizado' or not doc.venta.comprador.get('correo'):
-        raise ErrorOperacion('Se necesita un comprobante autorizado en demo y un correo registrado.')
-    doc.enviado_correo = True
-    doc.save(update_fields=['enviado_correo'])
-    return 'Envío por correo simulado y registrado.'
+    return f'Anulación {nota.numero} registrada.'
 
 
 def url_gestion(seccion, mensaje=''):
@@ -456,6 +432,10 @@ def gestion(request):
         _, modelo, campos = CATALOGOS[recurso]
         editar = request.GET.get('editar')
         listado = registros(modelo, ctx).order_by('pk')
+        if recurso == 'variantes':
+            listado = listado.select_related('producto').order_by(
+                '-producto__visible_en_menu', 'producto__tipo', 'producto__familia__orden', 'producto_id', 'pk',
+            )
         objeto = get_object_or_404(listado, pk=editar) if editar and editar.isdecimal() else None
         formulario = formulario_catalogo(recurso, ctx, request.POST if accion == 'catalogo' else None, objeto)
         if accion == 'catalogo' and formulario.is_valid():
@@ -491,12 +471,12 @@ def gestion(request):
             m.Venta.objects.filter(pk=venta_id, punto__local=ctx.local, estado=m.Venta.Estado.EMITIDA).update(preparacion=estado)
             return redirect(url_gestion(seccion, 'Estado de preparación actualizado.'))
         error = 'Selecciona un estado válido.'
-    if seccion == 'documentos' and accion in (*ACCIONES_DOCUMENTO, 'anular'):
+    if seccion == 'documentos' and accion == 'anular':
         if not request.POST.get('documento', '').isdecimal():
             return HttpResponseForbidden('Documento inválido.')
         try:
-            autorizante = resolver_autorizante(ctx, request.POST) if accion == 'anular' else None
-            return redirect(url_gestion(seccion, operar_documento(ctx, request.POST, accion, autorizante)))
+            autorizante = resolver_autorizante(ctx, request.POST)
+            return redirect(url_gestion(seccion, anular_venta(ctx, request.POST, autorizante)))
         except (ErrorOperacion, SinPermiso, AutorizacionInvalida) as exc:
             error = str(exc)
             if isinstance(exc, (RequiereAutorizacion, AutorizacionInvalida)):
@@ -527,5 +507,6 @@ def xml_demo(request, pk):
     ctx = contexto(request)
     doc = get_object_or_404(comprobantes_visibles(ctx).select_related('punto__local'), pk=pk)
     respuesta = HttpResponse(doc.xml_demo, content_type='application/xml; charset=utf-8')
-    respuesta['Content-Disposition'] = f'attachment; filename="DEMO-{doc.tipo}-{doc.numero}.xml"'
+    prefijo = 'MoccaCream' if doc.es_interno else 'Historial'
+    respuesta['Content-Disposition'] = f'attachment; filename="{prefijo}-{doc.tipo}-{doc.numero}.xml"'
     return respuesta

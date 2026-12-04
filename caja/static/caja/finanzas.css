@@ -1,5 +1,9 @@
 .finanzas { gap: 16px; }
 .fin-icon { display: grid; place-items: center; width: 41px; height: 41px; flex: none; color: var(--brand); background: var(--accent-soft); border-radius: 12px; }
+.fin-top-acciones { flex-wrap: wrap; gap: 8px; }
+.fin-top-acciones .sesion-menu { max-width: 184px; }
+.fin-top-acciones .sesion-operador > span:last-child { min-width: 0; }
+.fin-top-acciones .sesion-operador strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fin-navegacion { display: flex; flex-wrap: wrap; gap: 7px; }
 .fin-navegacion a { display: inline-flex; align-items: center; gap: 7px; padding: 8px 13px; min-height: 42px; border: 1px solid var(--line); border-radius: 10px; background: var(--white); color: var(--muted); font-size: .92rem; font-weight: 700; }
 .fin-navegacion a[aria-current] { color: var(--brand); background: var(--accent-soft); border-color: var(--accent-line); }

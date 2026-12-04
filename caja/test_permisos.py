@@ -1,13 +1,15 @@
 import json
 import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from django.test import Client, TestCase, override_settings
 from django.urls import URLPattern, reverse
 
 from . import urls
-from .apoyo_pruebas import CLAVE, PIN, ingresar, preparar_operador
-from .models import ComprobanteElectronico, Insumo, Operador, RegistroAuditoria, Venta
+from .apoyo_pruebas import CLAVE, PIN, ingresar, preparar_caja_prueba, preparar_operador
+from .models import Cliente, ComprobanteElectronico, Insumo, Operador, Producto, Proveedor, RegistroAuditoria, SesionCaja, Venta
 from .permisos import PERMISOS, PERMISOS_POR_ROL
 
 R = Operador.Rol
@@ -26,6 +28,14 @@ def cobrar(cliente, **datos):
 
 
 class SinSesionTest(TestCase):
+    def test_base_nueva_contiene_solo_el_menu_y_la_cuenta_inicial(self):
+        self.assertEqual(list(Operador.objects.values_list('usuario', flat=True)), ['admin'])
+        self.assertEqual(Producto.objects.count(), 50)
+        self.assertEqual(Producto.objects.filter(codigo__startswith='MC-').count(), 50)
+        for modelo in (Cliente, Insumo, Proveedor, SesionCaja, Venta):
+            with self.subTest(modelo=modelo.__name__):
+                self.assertFalse(modelo.objects.exists())
+
     def test_todas_las_rutas_exigen_sesion(self):
         libres = {'ingresar'}
         argumentos = {'int': 1, 'uuid': uuid4()}
@@ -55,14 +65,16 @@ class SinSesionTest(TestCase):
         self.assertEqual(otro.get('/').status_code, 302)
 
     def test_operador_sin_clave_no_puede_ingresar(self):
-        preparar_operador('demo')
+        preparar_operador('admin')
+        admin = Operador.objects.get(usuario='admin')
+        Operador.objects.create(usuario='cajero', nombre='Caja', empresa=admin.empresa, local=admin.local)
         respuesta = self.client.post('/ingresar/', {'punto': 1, 'usuario': 'cajero', 'clave': 'lo-que-sea'})
         self.assertContains(respuesta, 'aún no tiene clave', status_code=400)
 
 
 class AccesoTest(TestCase):
     def test_ingreso_con_pin_y_bloqueo_por_intentos(self):
-        preparar_operador('demo')
+        preparar_operador('admin')
         preparar_operador('cajero')
         for _ in range(5):
             self.client.post('/ingresar/', {'punto': 1, 'usuario': 'cajero', 'clave': '0000'})
@@ -107,7 +119,7 @@ class AccesoTest(TestCase):
 
     def test_cambiar_rol_revoca_las_sesiones_abiertas(self):
         cajero = cliente_de('cajero')
-        admin = cliente_de('demo')
+        admin = cliente_de('admin')
         operador = Operador.objects.get(usuario='cajero')
         datos = {'accion': 'catalogo', 'usuario': 'cajero', 'nombre': 'Cajero', 'rol': 'bodega',
                  'local': operador.local_id, 'activo': 'on', 'empresa': operador.empresa_id}
@@ -117,17 +129,17 @@ class AccesoTest(TestCase):
         self.assertTrue(RegistroAuditoria.objects.filter(accion='operador.editar', descripcion__contains='Caja → Bodega').exists())
 
     def test_administrador_no_puede_quitarse_su_propio_rol(self):
-        demo = ingresar(self.client, 'demo')
-        datos = {'accion': 'catalogo', 'usuario': 'demo', 'nombre': 'Demo', 'rol': 'caja', 'local': demo.local_id,
-                 'activo': 'on', 'empresa': demo.empresa_id}
-        respuesta = self.client.post(f'/gestion/?seccion=organizacion&recurso=operadores&editar={demo.pk}', datos)
+        admin = ingresar(self.client, 'admin')
+        datos = {'accion': 'catalogo', 'usuario': 'admin', 'nombre': 'Demo', 'rol': 'caja', 'local': admin.local_id,
+                 'activo': 'on', 'empresa': admin.empresa_id}
+        respuesta = self.client.post(f'/gestion/?seccion=organizacion&recurso=operadores&editar={admin.pk}', datos)
         self.assertContains(respuesta, 'No puedes cambiar tu propio rol')
-        self.assertEqual(Operador.objects.get(pk=demo.pk).rol, R.ADMIN)
+        self.assertEqual(Operador.objects.get(pk=admin.pk).rol, R.ADMIN)
 
     def test_nuevo_operador_necesita_credencial_y_recibe_clave_temporal(self):
-        demo = ingresar(self.client, 'demo')
-        base = {'accion': 'catalogo', 'usuario': 'nueva', 'nombre': 'Nueva', 'rol': 'caja', 'local': demo.local_id,
-                'activo': 'on', 'empresa': demo.empresa_id}
+        admin = ingresar(self.client, 'admin')
+        base = {'accion': 'catalogo', 'usuario': 'nueva', 'nombre': 'Nueva', 'rol': 'caja', 'local': admin.local_id,
+                'activo': 'on', 'empresa': admin.empresa_id}
         self.assertContains(self.client.post('/gestion/?seccion=organizacion&recurso=operadores', base), 'Asigna una clave o un PIN')
         self.assertContains(self.client.post('/gestion/?seccion=organizacion&recurso=operadores', base | {'pin': '1111'}),
                             'demasiado fácil')
@@ -137,7 +149,7 @@ class AccesoTest(TestCase):
 
 class MatrizPermisosTest(TestCase):
     """Cada rol contra cada pantalla: evita que un cambio futuro abra un acceso sin que nadie lo note."""
-    ROLES = {'demo': R.ADMIN, 'supervisor': R.SUPERVISOR, 'cajero': R.CAJA, 'bodega': R.BODEGA}
+    ROLES = {'admin': R.ADMIN, 'supervisor': R.SUPERVISOR, 'cajero': R.CAJA, 'bodega': R.BODEGA}
     # ruta: (admin, supervisor, caja, bodega)
     LECTURAS = {
         '/': (200, 200, 200, 200),
@@ -158,6 +170,7 @@ class MatrizPermisosTest(TestCase):
 
     @classmethod
     def setUpTestData(cls):
+        preparar_caja_prueba()
         for usuario, rol in cls.ROLES.items():
             preparar_operador(usuario, rol)
 
@@ -179,10 +192,10 @@ class MatrizPermisosTest(TestCase):
         ajustes = {'negocio': 'MoccaCream', 'terminal': 'Caja', 'pago_predeterminado': 'efectivo',
                    'impresion_automatica': True, 'descuento_maximo': 10}
         casos = [
-            ('/productos/', producto, {'demo'}),
-            ('/ajustes/', ajustes, {'demo'}),
-            ('/borradores/', {'pedido': {'1': 1}}, {'demo', 'supervisor', 'cajero'}),
-            ('/inventario/', {'nombre': 'Canela', 'unidad': 'g', 'existencia': 10, 'minimo': 1}, {'demo', 'supervisor', 'bodega'}),
+            ('/productos/', producto, {'admin'}),
+            ('/ajustes/', ajustes, {'admin'}),
+            ('/borradores/', {'pedido': {'1': 1}}, {'admin', 'supervisor', 'cajero'}),
+            ('/inventario/', {'nombre': 'Canela', 'unidad': 'g', 'existencia': 10, 'minimo': 1}, {'admin', 'supervisor', 'bodega'}),
         ]
         for ruta, datos, permitidos in casos:
             for usuario, cliente in self.clientes.items():
@@ -207,7 +220,7 @@ class MatrizPermisosTest(TestCase):
 
     def test_bodega_no_ve_costos_de_compra(self):
         self.assertContains(self.clientes['bodega'].get('/gestion/?seccion=compras'), 'solo los ve Administración')
-        self.assertNotContains(self.clientes['demo'].get('/gestion/?seccion=compras'), 'solo los ve Administración')
+        self.assertNotContains(self.clientes['admin'].get('/gestion/?seccion=compras'), 'solo los ve Administración')
 
     def test_todos_los_permisos_existen_y_admin_los_tiene_todos(self):
         self.assertEqual(PERMISOS_POR_ROL[R.ADMIN], frozenset(PERMISOS))
@@ -217,9 +230,10 @@ class MatrizPermisosTest(TestCase):
 
 class AlcanceYAutorizacionTest(TestCase):
     def setUp(self):
+        preparar_caja_prueba()
         self.cajero = cliente_de('cajero', R.CAJA)
         self.supervisor = cliente_de('supervisor', R.SUPERVISOR)
-        self.admin = cliente_de('demo')
+        self.admin = cliente_de('admin')
 
     def test_cajero_solo_ve_las_ventas_de_su_punto(self):
         venta = cobrar(self.cajero).json()
@@ -231,6 +245,24 @@ class AlcanceYAutorizacionTest(TestCase):
         self.assertIn(venta['venta'], folios)
         self.assertNotIn(otra.pk, folios)
         self.assertIn(otra.pk, {fila['venta'] for fila in self.supervisor.get('/ventas/', **JSON).json()['ventas']})
+
+    def test_comprobante_interno_y_respaldo_restringido_a_administracion(self):
+        venta = cobrar(self.cajero).json()
+        documento = ComprobanteElectronico.objects.get(venta_id=venta['venta'])
+        self.assertTrue(documento.es_interno)
+        self.assertEqual(documento.numero_autorizacion, '')
+        self.assertIn('<comprobanteInterno ', documento.xml_demo)
+        self.assertContains(self.cajero.get(venta['ride']), 'SIN VALIDEZ TRIBUTARIA')
+        with TemporaryDirectory() as carpeta:
+            archivo = Path(carpeta) / 'respaldo.sqlite3'
+            archivo.write_bytes(b'copia anterior')
+            with override_settings(HELADERIA_RESPALDO_ANTERIOR=str(archivo)):
+                url = reverse('respaldo_anterior')
+                self.assertEqual(self.cajero.get(url).status_code, 403)
+                respuesta = self.admin.get(url)
+                self.assertEqual(respuesta['Content-Type'], 'application/vnd.sqlite3')
+                self.assertEqual(b''.join(respuesta.streaming_content), b'copia anterior')
+                respuesta.close()
 
     def test_descuento_alto_requiere_supervisor(self):
         respuesta = cobrar(self.cajero, descuento=20, total=130)
@@ -260,7 +292,7 @@ class AlcanceYAutorizacionTest(TestCase):
 
         propia = cobrar(self.supervisor).json()['venta']
         self.assertContains(self.anular(self.supervisor, propia), 'no puede darla quien registró la venta')
-        self.assertEqual(self.anular(self.supervisor, propia, autoriza_usuario='demo', autoriza_clave=CLAVE).status_code, 302)
+        self.assertEqual(self.anular(self.supervisor, propia, autoriza_usuario='admin', autoriza_clave=CLAVE).status_code, 302)
 
     def test_merma_de_bodega_requiere_autorizacion(self):
         bodega = cliente_de('bodega', R.BODEGA)
@@ -310,6 +342,7 @@ class PulsoTest(TestCase):
 
 class ClientesTest(TestCase):
     def setUp(self):
+        preparar_caja_prueba()
         self.cajero = cliente_de('cajero', R.CAJA)
 
     def buscar(self, cliente, identificacion, tipo='05'):
@@ -349,8 +382,9 @@ class ClientesTest(TestCase):
 
 class FichaClientesTest(TestCase):
     def setUp(self):
+        preparar_caja_prueba()
         self.cajero = cliente_de('cajero', R.CAJA)
-        self.admin = cliente_de('demo')
+        self.admin = cliente_de('admin')
         self.supervisor = cliente_de('supervisor', R.SUPERVISOR)
         datos = {'modo': 'datos', 'tipo': '05', 'identificacion': '1712345678', 'nombre': 'Ana Pérez', 'correo': 'ana@ejemplo.ec'}
         self.venta = cobrar(self.cajero, comprador=datos).json()

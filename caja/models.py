@@ -33,8 +33,10 @@ class TipoMovimiento(models.TextChoices):
 class Producto(models.Model):
     nombre = models.CharField(max_length=80)
     categoria = models.CharField(max_length=40)
+    subcategoria = models.CharField(max_length=40, blank=True)
     precio_centavos = models.PositiveIntegerField()
     activo = models.BooleanField(default=True)
+    visible_en_menu = models.BooleanField(default=True)
     tipo = models.CharField(max_length=16, choices=TipoProducto.choices, default=TipoProducto.REGULAR)
     empresa = models.ForeignKey('Empresa', null=True, on_delete=models.PROTECT)
     familia = models.ForeignKey('Categoria', null=True, on_delete=models.PROTECT)
@@ -151,15 +153,15 @@ class MovimientoInventario(models.Model):
     costo_unitario = models.DecimalField(max_digits=12, decimal_places=4, default=0)
 
 
-AVISO_PRIVACIDAD = ('Aviso de privacidad: usamos tu identificación, nombre y datos de contacto solo para emitir y enviarte '
-                    'tus comprobantes y cumplir obligaciones tributarias, conforme a la Ley Orgánica de Protección de Datos '
-                    'Personales. Puedes pedir en el local acceder a tus datos, corregirlos o eliminarlos.')
+AVISO_PRIVACIDAD = ('Aviso de privacidad: usamos tu identificación, nombre y datos de contacto para registrar tu compra, '
+                    'entregar tu comprobante interno y atender solicitudes relacionadas con la compra. Puedes pedir en el '
+                    'local acceso, corrección o eliminación de tus datos.')
 
 
 class Factura(models.Model):
     venta = models.OneToOneField(Venta, related_name='factura', on_delete=models.PROTECT)
-    estado_sri = models.CharField(max_length=20, default='simulado')
-    negocio = models.CharField(max_length=80, default='Heladería de ejemplo')
+    estado_sri = models.CharField(max_length=20, default='interno')
+    negocio = models.CharField(max_length=80, default='MoccaCream')
     terminal = models.CharField(max_length=40, default='Caja principal')
     # Copia del aviso vigente al cobrar, como el nombre del negocio: el comprobante no cambia si luego se edita el aviso.
     aviso_privacidad = models.TextField(blank=True)
@@ -168,14 +170,14 @@ class Factura(models.Model):
 class Impresion(models.Model):
     factura = models.ForeignKey(Factura, related_name='impresiones', on_delete=models.CASCADE)
     fecha = models.DateTimeField(auto_now_add=True)
-    estado = models.CharField(max_length=20, default='simulada')
+    estado = models.CharField(max_length=20, default='solicitada')
 
 
 class Configuracion(models.Model):
     negocio = models.CharField(max_length=80, default='MoccaCream')
     terminal = models.CharField(max_length=40, default='Caja principal')
     pago_predeterminado = models.CharField(max_length=16, default=MetodoPago.EFECTIVO)
-    impresion_automatica = models.BooleanField(default=True)
+    impresion_automatica = models.BooleanField(default=False)
     aviso_privacidad = models.TextField(max_length=600, default=AVISO_PRIVACIDAD, blank=True,
                                         verbose_name='aviso de privacidad del comprobante')
     descuento_maximo = models.PositiveSmallIntegerField(
@@ -184,10 +186,10 @@ class Configuracion(models.Model):
 
 
 class Empresa(models.Model):
-    ruc = models.CharField(max_length=13, unique=True)
+    ruc = models.CharField(max_length=13, unique=True, null=True, blank=True)
     razon_social = models.CharField(max_length=200)
     nombre_comercial = models.CharField(max_length=100, blank=True)
-    direccion_matriz = models.CharField(max_length=300)
+    direccion_matriz = models.CharField(max_length=300, blank=True)
     obligado_contabilidad = models.BooleanField(default=False)
     regimen = models.CharField(max_length=30, default='General')
     contribuyente_especial = models.CharField(max_length=20, blank=True)
@@ -202,7 +204,7 @@ class Local(models.Model):
     empresa = models.ForeignKey(Empresa, on_delete=models.PROTECT)
     codigo = models.CharField(max_length=3)
     nombre = models.CharField(max_length=50)
-    direccion = models.CharField(max_length=300)
+    direccion = models.CharField(max_length=300, blank=True)
     activo = models.BooleanField(default=True)
 
     class Meta:
@@ -503,7 +505,9 @@ class ComprobanteElectronico(models.Model):
         FACTURA = '01', 'Factura'
         NOTA = '04', 'Nota de crédito'
 
-    clase_estado = [('pendiente', 'Pendiente'), ('enviado', 'Enviado en demo'), ('autorizado', 'Autorizado en demo'), ('rechazado', 'Rechazado en demo')]
+    INTERNO = 'interno'
+    clase_estado = [(INTERNO, 'Registro interno'), ('pendiente', 'Pendiente'), ('enviado', 'Enviado en demo'),
+                    ('autorizado', 'Autorizado en demo'), ('rechazado', 'Rechazado en demo')]
     venta = models.ForeignKey(Venta, related_name='comprobantes', on_delete=models.PROTECT)
     punto = models.ForeignKey(PuntoEmision, on_delete=models.PROTECT)
     original = models.ForeignKey('self', null=True, blank=True, on_delete=models.PROTECT)
@@ -530,6 +534,20 @@ class ComprobanteElectronico(models.Model):
     @property
     def numero(self):
         return f'{self.punto.local.codigo}-{self.punto.codigo}-{self.secuencial:09d}'
+
+    @property
+    def es_interno(self):
+        return self.estado_sri == self.INTERNO
+
+    @property
+    def titulo(self):
+        if self.es_interno:
+            return 'Anulación de venta' if self.tipo == self.Tipo.NOTA else 'Comprobante interno'
+        return f'{self.get_tipo_display()} de prueba'
+
+    @property
+    def admite_anulacion(self):
+        return self.tipo == self.Tipo.FACTURA and self.estado_sri in (self.INTERNO, 'autorizado')
 
 
 class RegistroAuditoriaQuerySet(models.QuerySet):

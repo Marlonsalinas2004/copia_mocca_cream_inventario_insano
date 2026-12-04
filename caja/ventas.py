@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from .inventario import mover_stock, saldos_local
 from .models import (
-    Configuracion, Detalle, DetalleOpcion, Factura, Impresion, MetodoPago, Opcion,
+    Configuracion, Detalle, DetalleOpcion, Factura, MetodoPago, Opcion,
     Producto, TipoMovimiento, TipoProducto, Venta,
 )
 from .permisos import Autorizacion, auditar
@@ -207,7 +207,8 @@ def confirmar_venta(request, token, metodo, pedido, cotizacion, datos, autorizan
         venta.fecha = timezone.now()
     venta.save()
     for (producto, variante, cantidad, extras, consumo), (rebaja, base, impuesto) in zip(lineas, importes, strict=True):
-        nombre = producto.nombre if variante.principal else f'{producto.nombre} · {variante.nombre}'[:80]
+        mostrar_presentacion = not variante.principal or sum(v.activo for v in producto.variantes.all()) > 1
+        nombre = f'{producto.nombre} · {variante.nombre}'[:80] if mostrar_presentacion else producto.nombre
         detalle = Detalle.objects.create(venta=venta, producto=producto, variante=variante, nombre=nombre,
                                          cantidad=cantidad, codigo=producto.codigo, tarifa=producto.tarifa,
                                          precio_centavos=variante.precio_centavos, descuento=rebaja,
@@ -218,13 +219,11 @@ def confirmar_venta(request, token, metodo, pedido, cotizacion, datos, autorizan
         for pk, uso in consumo.items():
             mover_stock(ctx, insumos[pk], -uso, TipoMovimiento.VENTA, venta=venta, detalle=detalle)
     registrar_pagos(venta, pagos)
-    factura = Factura.objects.create(venta=venta, negocio=str(ctx.empresa), terminal=ctx.punto.descripcion,
-                                     aviso_privacidad=config.aviso_privacidad if comprador else '')
+    Factura.objects.create(venta=venta, negocio=str(ctx.empresa), terminal=ctx.punto.descripcion,
+                           aviso_privacidad=config.aviso_privacidad if comprador else '')
     if autoriza_descuento is not None:
         porcentaje = round(descuento * 100 / bruto, 1) if bruto else 0
         auditar('venta.descuento', f'Descuento de {porcentaje} % en la venta #{venta.pk:06d} (límite {config.descuento_maximo} %).',
                 ctx, autorizado_por=autoriza_descuento, venta=venta.pk, descuento=descuento, bruto=bruto)
-    if config.impresion_automatica:
-        Impresion.objects.create(factura=factura)
     emitir(venta)
     return venta

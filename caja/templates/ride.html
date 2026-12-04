@@ -13,7 +13,7 @@
     main { width: 100%; max-width: 84mm; margin: auto; padding: 6mm; background: white; border: 1px solid #eadacf; border-radius: 12px; }
     h1, p { margin: 0; }
     h1 { font-size: 20px; overflow-wrap: anywhere; }
-    header, .demo { text-align: center; }
+    header, .aviso-validez { text-align: center; }
     .receipt-logo { display: block; width: min(100%, 210px); height: auto; margin: 0 auto 5px; }
     header p { color: #6b5549; overflow-wrap: anywhere; }
     section { border-top: 1px dashed #aa8c7b; margin-top: 13px; padding-top: 10px; }
@@ -23,7 +23,7 @@
     th:last-child, td:last-child { text-align: right; white-space: nowrap; }
     .total, .fila { display: flex; justify-content: space-between; gap: 8px; }
     .total { font-weight: 750; font-size: 18px; }
-    .demo { margin-top: 12px; font-weight: 750; }
+    .aviso-validez { margin-top: 12px; font-weight: 750; }
     .aviso { font-size: 11px; line-height: 1.4; color: #6b5549; text-align: justify; }
     .acciones { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 14px; }
     button, a { padding: 8px 12px; border-radius: 8px; font: inherit; font-weight: 650; }
@@ -47,13 +47,13 @@
   <header>
     <h1>{% if venta.factura.negocio == 'MoccaCream' %}<img class="receipt-logo" src="{% static 'caja/moccacream-logo.png' %}" width="720" height="240" alt="{{ venta.factura.negocio }}">{% else %}{{ venta.factura.negocio }}{% endif %}</h1>
     <p>{{ venta.factura.terminal }}</p>
-    <p>{% if documento.tipo == '04' %}Nota de crédito de demostración{% else %}Comprobante de demostración{% endif %}</p>
+    <p>{{ documento.titulo|default:'Comprobante interno' }}</p>
   </header>
   <section aria-label="Información de la venta">
     <p><strong>Comprobante #{{ venta.pk|stringformat:'06d' }}</strong></p>
     <p>{{ venta.fecha|date:'d/m/Y H:i' }} · Ecuador</p>
-    {% if documento %}<p>{{ documento.get_tipo_display }} {{ documento.numero }}</p><p>{{ documento.get_estado_sri_display }}</p>{% endif %}
-    {% if documento.tipo == '04' %}<p>Factura original {{ documento.original.numero }}</p><p>Motivo {{ documento.motivo }}</p>{% elif venta.estado == 'anulada' %}<p><strong>Venta anulada</strong></p>{% endif %}
+    {% if documento %}<p>N.º {{ documento.numero }}</p>{% endif %}
+    {% if documento.tipo == '04' %}<p>Comprobante original {{ documento.original.numero }}</p><p>Motivo {{ documento.motivo }}</p>{% elif venta.estado == 'anulada' %}<p><strong>Venta anulada</strong></p>{% endif %}
     <p><strong>{{ venta.comprador.nombre|default:'Consumidor final' }}</strong></p>
     {% if venta.comprador.tipo != '07' and venta.comprador.identificacion %}<p>Identificación {{ venta.comprador.identificacion }}</p>{% endif %}
     {% if venta.comprador.direccion %}<p>{{ venta.comprador.direccion }}</p>{% endif %}
@@ -66,13 +66,13 @@
   <section aria-label="Totales">
     {% if venta.subtotal_0 %}<p class="fila"><span>Base 0 %</span><span>${{ subtotal_0 }}</span></p>{% endif %}
     {% if venta.subtotal_iva %}<p class="fila"><span>Base gravada</span><span>${{ subtotal_iva }}</span></p>{% endif %}
-    {% if venta.iva %}<p class="fila"><span>IVA demo</span><span>${{ iva }}</span></p>{% endif %}
+    {% if venta.iva %}<p class="fila"><span>IVA registrado</span><span>${{ iva }}</span></p>{% endif %}
     {% if venta.descuento %}<p class="fila"><span>Descuento aplicado</span><span>${{ descuento }}</span></p>{% endif %}
     {% if venta.propina %}<p class="fila"><span>Propina</span><span>${{ propina }}</span></p>{% endif %}
     <p class="total"><span>Total USD</span><span>${{ total }}</span></p>
     {% for forma, valor, referencia in pagos %}<p class="fila"><span>{{ forma }}{% if referencia %} · {{ referencia }}{% endif %}</span><span>${{ valor }}</span></p>{% endfor %}
     {% if recibido != None %}<p class="fila"><span>Efectivo recibido</span><span>${{ recibido }}</span></p><p class="fila"><span>Cambio</span><span>${{ cambio }}</span></p>{% endif %}
-    <p class="demo">SIN VALIDEZ TRIBUTARIA</p>
+    <p class="aviso-validez">SIN VALIDEZ TRIBUTARIA</p>
   </section>
   {% if aviso_privacidad %}<section aria-label="Aviso de privacidad"><p class="aviso">{{ aviso_privacidad }}</p></section>{% endif %}
 </main>
