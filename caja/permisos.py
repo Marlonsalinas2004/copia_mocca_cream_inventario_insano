@@ -18,7 +18,6 @@ from .models import ComprobanteElectronico, Operador, RegistroAuditoria, Venta
 # Catálogo de permisos. La descripción se muestra en la ayuda y en los mensajes.
 PERMISOS = {
     'venta.cobrar': 'Cobrar ventas',
-    'venta.borrador': 'Guardar pedidos como borrador',
     'venta.descuento_alto': 'Aplicar descuentos mayores al límite configurado',
     'ventas.ver_punto': 'Ver el historial y los comprobantes del propio punto de emisión',
     'ventas.ver_local': 'Ver el historial y los comprobantes de todo el local',
@@ -27,7 +26,6 @@ PERMISOS = {
     'caja.diferencia': 'Cerrar un turno con diferencia de caja',
     'caja.cierre_dia': 'Registrar el cierre diario',
     'reportes.ver': 'Ver los reportes de ventas del local',
-    'pedidos.preparar': 'Gestionar borradores y la preparación de pedidos',
     'comprobantes.ver': 'Consultar comprobantes electrónicos y su XML',
     'comprobante.anular': 'Anular facturas con nota de crédito',
     'inventario.ver': 'Consultar existencias y movimientos de inventario',
@@ -49,21 +47,21 @@ R = Operador.Rol
 PERMISOS_POR_ROL = {
     R.ADMIN: TODOS,
     R.SUPERVISOR: frozenset({
-        'venta.cobrar', 'venta.borrador', 'venta.descuento_alto', 'ventas.ver_local',
+        'venta.cobrar', 'venta.descuento_alto', 'ventas.ver_local',
         'caja.turno', 'caja.salida', 'caja.diferencia', 'caja.cierre_dia', 'reportes.ver',
-        'pedidos.preparar', 'comprobantes.ver', 'comprobante.anular',
+        'comprobantes.ver', 'comprobante.anular',
         'inventario.ver', 'inventario.mover', 'inventario.ajuste', 'compras.registrar', 'clientes.ver',
     }),
     R.CAJA: frozenset({
-        'venta.cobrar', 'venta.borrador', 'ventas.ver_punto', 'caja.turno',
-        'pedidos.preparar', 'comprobantes.ver',
+        'venta.cobrar', 'ventas.ver_punto', 'caja.turno', 'comprobantes.ver',
     }),
     R.BODEGA: frozenset({'inventario.ver', 'inventario.mover', 'compras.registrar'}),
 }
 
 # Cada sección de Gestión exige un permiso. Las pestañas que el operador no puede usar no se muestran.
 SECCIONES_GESTION = [('organizacion', 'Organización', 'organizacion.gestionar'), ('catalogos', 'Catálogos', 'catalogos.gestionar'),
-                     ('compras', 'Compras', 'compras.registrar'), ('pedidos', 'Preparación', 'pedidos.preparar'),
+                     ('recetas', 'Recetas y medidas', 'productos.editar'), ('conteo', 'Conteo de inventario', 'inventario.mover'),
+                     ('compras', 'Compras', 'compras.registrar'),
                      ('documentos', 'Comprobantes', 'comprobantes.ver'), ('clientes', 'Clientes', 'clientes.ver'),
                      ('auditoria', 'Auditoría', 'auditoria.ver')]
 

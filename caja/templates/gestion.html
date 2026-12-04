@@ -6,7 +6,7 @@
   <title>Gestión | {{ ctx.empresa }}</title>
   <link rel="stylesheet" href="{% static 'caja/caja.css' %}?v=menu-tablet-1">
   <link rel="stylesheet" href="{% static 'caja/tablet.css' %}?v=menu-tablet-1">
-  <link rel="stylesheet" href="{% static 'caja/acceso.css' %}?v=menu-tablet-1">
+  <link rel="stylesheet" href="{% static 'caja/acceso.css' %}?v=en-vivo-1">
   <meta name="theme-color" content="#47291f">
   <link rel="icon" type="image/png" href="{% static 'caja/moccacream-icon.png' %}">
 </head>
@@ -61,10 +61,11 @@
         <div class="form-span gestion-form-acciones"><button class="primary" type="submit">{% if objeto %}Guardar cambios{% else %}Crear registro{% endif %}</button></div>
       </form>
     </details>
-    <div class="table-wrap"><table><thead><tr>{% for cabecera in catalogo.cabeceras %}<th scope="col">{{ cabecera }}</th>{% endfor %}<th scope="col">Acciones</th></tr></thead><tbody>
-      {% for pk, celdas in catalogo.filas %}<tr>{% for celda in celdas %}<td>{{ celda }}</td>{% endfor %}<td><a class="secondary" href="?seccion={{ seccion }}&amp;recurso={{ recurso }}&amp;editar={{ pk }}#registro">Editar</a></td></tr>{% empty %}<tr><td class="table-empty" colspan="{{ catalogo.cabeceras|length|add:1 }}">Aún no hay registros.</td></tr>{% endfor %}
+    {% include '_buscador.html' with busqueda=catalogo.busqueda total=catalogo.pagina.paginator.count etiqueta='Buscar en '|add:catalogo.nombre %}
+    <div data-resultados><div class="table-wrap"><table><thead><tr>{% for cabecera in catalogo.cabeceras %}<th scope="col">{{ cabecera }}</th>{% endfor %}<th scope="col">Acciones</th></tr></thead><tbody>
+      {% for pk, celdas in catalogo.filas %}<tr>{% for celda in celdas %}<td>{{ celda }}</td>{% endfor %}<td><a class="secondary" href="?seccion={{ seccion }}&amp;recurso={{ recurso }}&amp;editar={{ pk }}{% if catalogo.busqueda %}&amp;q={{ catalogo.busqueda|urlencode }}{% endif %}#registro">Editar</a></td></tr>{% empty %}<tr><td class="table-empty" colspan="{{ catalogo.cabeceras|length|add:1 }}">{% if catalogo.busqueda %}No hay registros que coincidan con «{{ catalogo.busqueda }}».{% else %}Aún no hay registros.{% endif %}</td></tr>{% endfor %}
     </tbody></table></div>
-    {% if catalogo.pagina.paginator.num_pages > 1 %}<div class="form-actions pagination">{% if catalogo.pagina.has_previous %}<a class="secondary" href="?seccion={{ seccion }}&amp;recurso={{ recurso }}&amp;pagina={{ catalogo.pagina.previous_page_number }}">Anterior</a>{% endif %}<span>Página {{ catalogo.pagina.number }} de {{ catalogo.pagina.paginator.num_pages }}</span>{% if catalogo.pagina.has_next %}<a class="secondary" href="?seccion={{ seccion }}&amp;recurso={{ recurso }}&amp;pagina={{ catalogo.pagina.next_page_number }}">Siguiente</a>{% endif %}</div>{% endif %}
+    {% include '_paginacion.html' with pagina=catalogo.pagina %}</div>
   </section>
   {% endif %}
 
@@ -78,27 +79,24 @@
         <div><button class="primary" type="submit">Registrar compra</button></div>
       </form>
     </section>
-    <section class="surface gestion-box"><h2>Compras recientes</h2>{% if not ver_costos %}<p class="muted">Los costos y totales de compra solo los ve Administración.</p>{% endif %}<div class="table-wrap"><table><thead><tr><th>Factura</th><th>Proveedor</th><th>Fecha</th><th>Detalle</th>{% if ver_costos %}<th>Subtotal</th><th>IVA</th><th>Total</th>{% endif %}</tr></thead><tbody>
-      {% for registro in compras %}<tr><th scope="row">{{ registro.numero_factura }}</th><td>{{ registro.proveedor }}</td><td>{{ registro.fecha|date:'d/m/Y' }}</td><td><details><summary>Ver insumos</summary><ul>{% for linea in registro.detalles.all %}<li>{{ linea.insumo }} · {{ linea.cantidad }} {{ linea.insumo.unidad }}{% if ver_costos %} · {{ linea.subtotal|usd }}{% endif %}</li>{% endfor %}</ul></details></td>{% if ver_costos %}<td>{{ registro.subtotal|usd }}</td><td>{{ registro.iva|usd }}</td><td>{{ registro.total|usd }}</td>{% endif %}</tr>{% empty %}<tr><td class="table-empty" colspan="{% if ver_costos %}7{% else %}4{% endif %}">Todavía no hay compras registradas en este local.</td></tr>{% endfor %}
-    </tbody></table></div></section>
-  {% endif %}
-
-  {% if seccion == 'pedidos' %}
-    <section class="surface gestion-box"><h2>Borradores de este punto</h2><div class="table-wrap"><table><thead><tr><th>Pedido</th><th>Fecha</th><th>Total estimado</th><th>Acciones</th></tr></thead><tbody>
-      {% for borrador in borradores %}<tr><th scope="row">#{{ borrador.pk|stringformat:'06d' }}</th><td>{{ borrador.fecha|date:'d/m/Y H:i' }}</td><td>{{ borrador.total_centavos|usd }}</td><td><a class="secondary" href="{% url 'caja' %}?borrador={{ borrador.pk }}">Retomar pedido</a></td></tr>{% empty %}<tr><td class="table-empty" colspan="4">Aún no hay borradores guardados.</td></tr>{% endfor %}
-    </tbody></table></div></section><section class="surface gestion-box"><h2>Preparación de pedidos</h2><div class="table-wrap"><table><thead><tr><th>Folio</th><th>Productos</th><th>Estado</th></tr></thead><tbody>
-      {% for pedido in pedidos %}<tr><th scope="row">#{{ pedido.pk|stringformat:'06d' }}</th><td>{% for linea in pedido.detalles.all %}<p>{{ linea.cantidad }} × {{ linea.nombre }}{% for extra in linea.toppings %} · {{ extra.nombre }}{% endfor %}</p>{% endfor %}</td><td><form method="post" class="form-actions">{% csrf_token %}<input type="hidden" name="accion" value="preparacion"><input type="hidden" name="venta" value="{{ pedido.pk }}"><select name="estado" aria-label="Estado del pedido {{ pedido.pk }}">{% for codigo, etiqueta in estados %}<option value="{{ codigo }}" {% if pedido.preparacion == codigo %}selected{% endif %}>{{ etiqueta }}</option>{% endfor %}</select><button class="secondary" type="submit">Actualizar</button></form></td></tr>{% empty %}<tr><td class="table-empty" colspan="3">Este local todavía no tiene pedidos.</td></tr>{% endfor %}
-    </tbody></table></div></section>
+    <section class="surface gestion-box"><h2>Compras recientes</h2>{% if not ver_costos %}<p class="muted">Los costos y totales de compra solo los ve Administración.</p>{% endif %}{% include '_buscador.html' with total=compras.paginator.count etiqueta='Buscar por factura, proveedor o insumo' %}<div data-resultados><div class="table-wrap"><table><thead><tr><th>Factura</th><th>Proveedor</th><th>Fecha</th><th>Detalle</th>{% if ver_costos %}<th>Subtotal</th><th>IVA</th><th>Total</th>{% endif %}</tr></thead><tbody>
+      {% for registro in compras %}<tr><th scope="row">{{ registro.numero_factura }}</th><td>{{ registro.proveedor }}</td><td>{{ registro.fecha|date:'d/m/Y' }}</td><td><details><summary>Ver insumos</summary><ul>{% for linea in registro.detalles.all %}<li>{{ linea.insumo }} · {{ linea.cantidad }} {{ linea.insumo.unidad }}{% if ver_costos %} · {{ linea.subtotal|usd }}{% endif %}</li>{% endfor %}</ul></details></td>{% if ver_costos %}<td>{{ registro.subtotal|usd }}</td><td>{{ registro.iva|usd }}</td><td>{{ registro.total|usd }}</td>{% endif %}</tr>{% empty %}<tr><td class="table-empty" colspan="{% if ver_costos %}7{% else %}4{% endif %}">{% if busqueda %}No hay compras que coincidan.{% else %}Todavía no hay compras registradas en este local.{% endif %}</td></tr>{% endfor %}
+    </tbody></table></div>{% include '_paginacion.html' with pagina=compras %}</div></section>
   {% endif %}
 
   {% if seccion == 'documentos' %}
     <section class="surface gestion-box"><div class="section-head"><div><h2>Comprobantes internos</h2><p>Consulta las ventas y anulaciones registradas en esta caja.</p></div></div>
-      {% for doc in documentos %}<article class="documento-item"><div class="section-head"><div><h3>{{ doc.titulo }} {{ doc.numero }}</h3><p>{{ doc.venta.comprador.nombre }} · {{ doc.valor_total|usd }}</p>{% if doc.motivo %}<p>{{ doc.motivo }}</p>{% endif %}</div>
+      {% include '_buscador.html' with total=documentos.paginator.count etiqueta='Buscar por número, folio o cliente' %}
+      <div data-resultados>{% for doc in documentos %}<article class="documento-item"><div class="section-head"><div><h3>{{ doc.titulo }} {{ doc.numero }}</h3><p>{{ doc.venta.comprador.nombre }} · {{ doc.valor_total|usd }}</p>{% if doc.motivo %}<p>{{ doc.motivo }}</p>{% endif %}</div>
       <div class="form-actions"><a class="secondary" href="{% url 'ride' doc.venta.token %}{% if doc.tipo == '04' %}?nota=1{% endif %}">Ver comprobante</a>{% if doc.xml_demo %}<a class="secondary" href="{% url 'xml_demo' doc.pk %}">Exportar XML</a>{% endif %}</div></div>
       {% if doc.venta.estado == 'emitida' and doc.admite_anulacion %}<details {% if autorizar_documento == doc.pk %}open{% endif %}><summary>Anular venta</summary><form class="gestion-form caja-form" method="post">{% csrf_token %}<input type="hidden" name="accion" value="anular"><input type="hidden" name="documento" value="{{ doc.pk }}"><label>Motivo<input name="motivo" maxlength="300" required></label><label class="checkbox"><input type="checkbox" name="reponer"> Devolver los ingredientes al inventario</label>{% if 'comprobante.anular' not in permisos or doc.venta.operador_id == ctx.operador.pk %}{% include '_autorizacion.html' with texto='La anulación requiere la autorización de Supervisión. No puede darla quien registró la venta.' %}{% endif %}<div><button type="submit" class="secondary">Registrar anulación</button></div></form></details>{% endif %}
-      {% if doc.tipo == '01' and doc.venta.estado == 'anulada' %}<span class="pill low">Venta anulada</span>{% endif %}</article>{% empty %}<p class="muted">Todavía no hay comprobantes en este local.</p>{% endfor %}
+      {% if doc.tipo == '01' and doc.venta.estado == 'anulada' %}<span class="pill low">Venta anulada</span>{% endif %}</article>{% empty %}<p class="muted">{% if busqueda %}No hay comprobantes que coincidan.{% else %}Todavía no hay comprobantes en este local.{% endif %}</p>{% endfor %}
+      {% include '_paginacion.html' with pagina=documentos %}</div>
     </section>
   {% endif %}
+
+  {% if seccion == 'recetas' %}{% include '_recetas.html' %}{% endif %}
+  {% if seccion == 'conteo' %}{% include '_conteo.html' %}{% endif %}
 
   {% if seccion == 'clientes' %}
   {% if clientes.cliente %}{% with c=clientes.cliente %}
@@ -127,11 +125,11 @@
   {% endwith %}{% else %}
   <section class="surface gestion-box">
     <div class="section-head"><div><h2>Clientes</h2><p>Personas y empresas con compras registradas. Cada consulta queda en la auditoría.</p></div></div>
-    <form method="get" class="auditoria-filtros"><input type="hidden" name="seccion" value="clientes"><label>Buscar por identificación o nombre<input name="q" value="{{ clientes.busqueda }}" maxlength="100" autocomplete="off"></label><button class="secondary" type="submit">Buscar</button>{% if clientes.busqueda %}<a class="secondary" href="?seccion=clientes">Limpiar</a>{% endif %}</form>
-    <div class="table-wrap"><table><thead><tr><th scope="col">Identificación</th><th scope="col">Nombre</th><th scope="col">Compras</th><th scope="col">Última compra</th><th scope="col"><span class="sr-only">Acciones</span></th></tr></thead><tbody>
+    <form method="get" class="auditoria-filtros" data-en-vivo><input type="hidden" name="seccion" value="clientes"><label>Buscar por identificación o nombre<input name="q" value="{{ clientes.busqueda }}" maxlength="100" autocomplete="off"></label><button class="secondary" type="submit">Buscar</button>{% if clientes.busqueda %}<a class="secondary" href="?seccion=clientes">Limpiar</a>{% endif %}</form>
+    <div data-resultados><div class="table-wrap"><table><thead><tr><th scope="col">Identificación</th><th scope="col">Nombre</th><th scope="col">Compras</th><th scope="col">Última compra</th><th scope="col"><span class="sr-only">Acciones</span></th></tr></thead><tbody>
       {% for cliente in clientes.pagina %}<tr><td>{% if cliente.identificacion|slice:':10' == 'ELIMINADO-' %}—{% else %}{{ cliente.identificacion }}{% endif %}</td><th scope="row">{{ cliente.nombre }}</th><td>{{ cliente.compras }}</td><td>{{ cliente.ultima|date:'d/m/Y'|default:'—' }}</td><td><a class="secondary" href="?seccion=clientes&amp;cliente={{ cliente.pk }}">Ver ficha</a></td></tr>{% empty %}<tr><td class="table-empty" colspan="5">{% if clientes.busqueda %}No hay clientes que coincidan.{% else %}Aún no hay clientes registrados. Se agregan al cobrar con datos del cliente.{% endif %}</td></tr>{% endfor %}
     </tbody></table></div>
-    {% if clientes.pagina.paginator.num_pages > 1 %}<div class="form-actions pagination">{% if clientes.pagina.has_previous %}<a class="secondary" href="?seccion=clientes&amp;q={{ clientes.busqueda|urlencode }}&amp;pagina={{ clientes.pagina.previous_page_number }}">Anterior</a>{% endif %}<span>Página {{ clientes.pagina.number }} de {{ clientes.pagina.paginator.num_pages }}</span>{% if clientes.pagina.has_next %}<a class="secondary" href="?seccion=clientes&amp;q={{ clientes.busqueda|urlencode }}&amp;pagina={{ clientes.pagina.next_page_number }}">Siguiente</a>{% endif %}</div>{% endif %}
+    {% if clientes.pagina.paginator.num_pages > 1 %}<div class="form-actions pagination">{% if clientes.pagina.has_previous %}<a class="secondary" href="?seccion=clientes&amp;q={{ clientes.busqueda|urlencode }}&amp;pagina={{ clientes.pagina.previous_page_number }}">Anterior</a>{% endif %}<span>Página {{ clientes.pagina.number }} de {{ clientes.pagina.paginator.num_pages }}</span>{% if clientes.pagina.has_next %}<a class="secondary" href="?seccion=clientes&amp;q={{ clientes.busqueda|urlencode }}&amp;pagina={{ clientes.pagina.next_page_number }}">Siguiente</a>{% endif %}</div>{% endif %}</div>
   </section>
   {% endif %}
   {% endif %}
@@ -139,19 +137,20 @@
   {% if seccion == 'auditoria' %}
   <section class="surface gestion-box">
     <div class="section-head"><div><h2>Bitácora de auditoría</h2><p>Registro de solo lectura: nadie puede editar ni borrar estas entradas desde la aplicación.</p></div></div>
-    <form method="get" class="auditoria-filtros"><input type="hidden" name="seccion" value="auditoria">
+    <form method="get" class="auditoria-filtros" data-en-vivo><input type="hidden" name="seccion" value="auditoria">
       <label>Tipo de acción<select name="accion"><option value="">Todas</option>{% for grupo in auditoria.grupos %}<option value="{{ grupo }}" {% if auditoria.filtro == grupo %}selected{% endif %}>{{ grupo }}</option>{% endfor %}</select></label>
       <label>Usuario<input name="usuario" value="{{ auditoria.usuario }}" maxlength="50" autocomplete="off"></label>
-      <button class="secondary" type="submit">Filtrar</button>
+      <label>Texto del detalle<input type="search" name="q" value="{{ auditoria.busqueda }}" maxlength="100" autocomplete="off" placeholder="Ej. anulada, Capuchino"></label>
+      <button class="secondary" type="submit">Filtrar</button>{% if auditoria.filtro or auditoria.usuario or auditoria.busqueda %}<a class="secondary" href="?seccion=auditoria">Limpiar</a>{% endif %}
     </form>
-    <div class="table-wrap"><table><thead><tr><th scope="col">Fecha</th><th scope="col">Acción</th><th scope="col">Detalle</th><th scope="col">Operador</th><th scope="col">Autorizó</th><th scope="col">Punto</th><th scope="col">IP</th></tr></thead><tbody>
+    <div data-resultados><div class="table-wrap"><table><thead><tr><th scope="col">Fecha</th><th scope="col">Acción</th><th scope="col">Detalle</th><th scope="col">Operador</th><th scope="col">Autorizó</th><th scope="col">Punto</th><th scope="col">IP</th></tr></thead><tbody>
       {% for registro in auditoria.pagina %}<tr><td>{{ registro.fecha|date:'d/m/Y H:i:s' }}</td><td><code>{{ registro.accion }}</code></td><td>{{ registro.descripcion }}</td><td>{{ registro.operador.usuario|default:'—' }}</td><td>{{ registro.autorizado_por.usuario|default:'—' }}</td><td>{{ registro.punto|default:'—' }}</td><td>{{ registro.ip|default:'—' }}</td></tr>{% empty %}<tr><td class="table-empty" colspan="7">No hay registros con esos filtros.</td></tr>{% endfor %}
     </tbody></table></div>
-    {% if auditoria.pagina.paginator.num_pages > 1 %}<div class="form-actions pagination">{% if auditoria.pagina.has_previous %}<a class="secondary" href="?seccion=auditoria&amp;accion={{ auditoria.filtro|urlencode }}&amp;usuario={{ auditoria.usuario|urlencode }}&amp;pagina={{ auditoria.pagina.previous_page_number }}">Anterior</a>{% endif %}<span>Página {{ auditoria.pagina.number }} de {{ auditoria.pagina.paginator.num_pages }}</span>{% if auditoria.pagina.has_next %}<a class="secondary" href="?seccion=auditoria&amp;accion={{ auditoria.filtro|urlencode }}&amp;usuario={{ auditoria.usuario|urlencode }}&amp;pagina={{ auditoria.pagina.next_page_number }}">Siguiente</a>{% endif %}</div>{% endif %}
+    {% include '_paginacion.html' with pagina=auditoria.pagina %}</div>
   </section>
   {% endif %}
 </main>
-<script defer src="{% static 'caja/gestion.js' %}"></script>
+<script defer src="{% static 'caja/gestion.js' %}?v=en-vivo-1"></script>
 <script defer src="{% static 'caja/tablet.js' %}"></script>
 </body>
 </html>

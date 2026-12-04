@@ -27,7 +27,8 @@ from .operaciones import PATRONES_IDENTIFICACION, ErrorOperacion, contexto, dato
 from .peticiones import datos_json, error, error_permiso
 from .permisos import (SECCIONES_GESTION, AutorizacionInvalida, SinPermiso, auditar, permisos_de, requiere, resolver_autorizante,
                        ventas_visibles)
-from .ventas import calcular_importes, confirmar_venta, identificador_valido, obtener_pedido, preparar_lineas
+from .ventas import (calcular_importes, confirmar_venta, exige_receta, identificador_valido, obtener_pedido, preparar_lineas,
+                     receta_para)
 
 
 class FormularioProducto(forms.Form):
@@ -46,7 +47,7 @@ class FormularioProducto(forms.Form):
 class FormularioConfiguracion(forms.ModelForm):
     class Meta:
         model = Configuracion
-        fields = ['negocio', 'terminal', 'pago_predeterminado', 'descuento_maximo', 'aviso_privacidad']
+        fields = ['negocio', 'terminal', 'pago_predeterminado', 'descuento_maximo', 'exigir_receta', 'aviso_privacidad']
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -91,7 +92,17 @@ def datos_receta(receta):
     return [{'insumo': ingrediente.insumo_id, 'cantidad': float(ingrediente.cantidad)} for ingrediente in receta]
 
 
-def datos_producto(producto):
+def datos_variante(producto, variante, exigir):
+    receta = receta_para(producto, variante)
+    return {'id': variante.pk, 'nombre': variante.nombre, 'precio': variante.precio_centavos,
+            'principal': variante.principal, 'porcion': float(variante.porcion_base), 'max_sabores': variante.max_sabores,
+            'incluidos': variante.toppings_incluidos, 'receta': datos_receta(receta),
+            'sin_receta': exigir and not receta, 'confirmada': variante.receta_confirmada,
+            'tamano': str(variante.tamano) if variante.tamano_id else ''}
+
+
+def datos_producto(producto, exigir=None):
+    exigir = exige_receta() if exigir is None else exigir
     grupos = []
     for enlace in producto.grupos_asignados.all():
         grupo = enlace.grupo
@@ -110,19 +121,18 @@ def datos_producto(producto):
         'tipo': producto.tipo, 'codigo': producto.codigo, 'tarifa': producto.tarifa_id,
         'control': producto.control_inventario,
         'receta': datos_receta(producto.receta.all()), 'grupos': grupos,
-        'variantes': [{'id': variante.pk, 'nombre': variante.nombre, 'precio': variante.precio_centavos,
-                       'principal': variante.principal, 'porcion': float(variante.porcion_base), 'max_sabores': variante.max_sabores,
-                       'incluidos': variante.toppings_incluidos, 'receta': datos_receta(variante.receta.all())}
-                      for variante in producto.variantes.all() if variante.activo],
+        'variantes': [datos_variante(producto, variante, exigir) for variante in producto.variantes.all() if variante.activo],
+        'recetas_url': f"{reverse('gestion')}?seccion=recetas&producto={producto.pk}",
         'url': reverse('editar_producto', args=[producto.pk]),
     }
 
 
 def catalogo(ctx):
     productos = Producto.objects.filter(empresa=ctx.empresa).select_related('familia').prefetch_related(
-        'receta', 'variantes__receta', 'grupos_asignados__grupo__opciones__producto_extra',
+        'receta', 'variantes__receta', 'variantes__tamano__empaques', 'grupos_asignados__grupo__opciones__producto_extra',
     ).order_by('familia__orden', 'id')
-    return [datos_producto(producto) for producto in productos]
+    exigir = exige_receta()
+    return [datos_producto(producto, exigir) for producto in productos]
 
 
 @never_cache
@@ -136,15 +146,13 @@ def caja(request):
     metodos = medios_activos()
     if config.pago_predeterminado not in dict(metodos):
         config.pago_predeterminado = metodos[0][0]
-    borrador = request.GET.get('borrador', '')
-    borrador = get_object_or_404(Venta, pk=borrador, punto=ctx.punto, estado=Venta.Estado.BORRADOR) if borrador.isdecimal() and ctx.puede('venta.borrador') else None
     estado = estado_caja(ctx.punto)
     return render(request, 'caja.html', {
         'productos': catalogo(ctx), 'insumos': existencias(ctx), 'metodos': metodos,
         'tipos_productos': TipoProducto.choices, 'unidades_insumo': UnidadMedida.objects.values_list('abreviatura', 'nombre'),
         'tipos_id': TipoIdentificacion.objects.exclude(codigo_sri='07'), 'tarifas': TarifaIVA.objects.all(),
         'contexto': ctx, 'caja_abierta': estado == 'abierta', 'estado_caja': estado,
-        'config': config, 'config_json': datos_configuracion(config), 'borrador': datos_borrador(borrador) if borrador else None,
+        'config': config, 'config_json': datos_configuracion(config),
         'permisos_lista': sorted(permisos_de(ctx.operador)),
         'acceso_gestion': any(ctx.puede(permiso) for _, _, permiso in SECCIONES_GESTION),
         'respaldo_disponible': ctx.puede('ajustes.editar') and (ruta := respaldo_anterior()) is not None and ruta.is_file(),
@@ -272,6 +280,7 @@ def ajustes(request):
         actual = configuracion()
         entrada = datos_json(request)
         entrada.setdefault('aviso_privacidad', actual.aviso_privacidad)
+        entrada.setdefault('exigir_receta', actual.exigir_receta)
         formulario = FormularioConfiguracion(entrada, instance=actual)
     except ValueError:
         return error('Revisa los datos de la caja.')
@@ -348,37 +357,6 @@ def buscar_cliente(request):
         return JsonResponse({'cliente': None})
     auditar('cliente.consulta', f'Datos del cliente #{cliente.pk} cargados en la venta.', ctx, cliente=cliente.pk)
     return JsonResponse({'cliente': datos_cliente(cliente)})
-
-
-def datos_borrador(venta):
-    return {'id': venta.pk, 'token': str(venta.token), 'pedido': venta.pedido_borrador}
-
-
-@require_POST
-@requiere('venta.borrador')
-@transaction.atomic
-def guardar_borrador(request):
-    ctx = contexto(request)
-    try:
-        datos = datos_json(request)
-        lineas = obtener_pedido(datos['pedido'])
-        venta_id = datos.get('borrador')
-        if venta_id is not None and not identificador_valido(venta_id):
-            raise ValueError
-        calculadas, _ = preparar_lineas(ctx, lineas)
-    except ErrorOperacion as exc:
-        return error(str(exc), status=409)
-    except (KeyError, ValueError):
-        return error('Revisa los productos del borrador.')
-    venta = get_object_or_404(Venta, pk=venta_id, punto=ctx.punto, estado=Venta.Estado.BORRADOR) if venta_id is not None else Venta(
-        token=uuid4(), empresa=ctx.empresa, punto=ctx.punto, metodo_pago=MetodoPago.EFECTIVO, estado=Venta.Estado.BORRADOR,
-    )
-    venta.operador = ctx.operador
-    venta.total_centavos = calcular_importes(calculadas, 0)[0]
-    venta.pedido_borrador = [{'producto': producto, 'variante': variante, 'cantidad': cantidad, 'toppings': toppings, 'opciones': opciones}
-                             for (producto, variante, toppings, opciones), cantidad in lineas.items()]
-    venta.save()
-    return JsonResponse(datos_borrador(venta))
 
 
 @never_cache

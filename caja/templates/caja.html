@@ -8,11 +8,11 @@
   <link rel="icon" type="image/png" href="{% static 'caja/moccacream-icon.png' %}">
   <link rel="stylesheet" href="{% static 'caja/caja.css' %}?v=menu-tablet-1">
   <link rel="stylesheet" href="{% static 'caja/tablet.css' %}?v=menu-tablet-1">
-  <link rel="stylesheet" href="{% static 'caja/acceso.css' %}?v=menu-tablet-1">
+  <link rel="stylesheet" href="{% static 'caja/acceso.css' %}?v=en-vivo-1">
 </head>
 <body>
 {% include 'iconos.html' %}
-<div class="app" id="app" data-negocio="{{ config.negocio }}" data-catalogo="{% url 'productos' %}" data-inventario="{% url 'inventario' %}" data-ventas="{% url 'historial' %}" data-ajustes="{% url 'ajustes' %}" data-borrador="{% url 'guardar_borrador' %}" data-photos="{% static 'caja/fotos/' %}" data-caja-estado="{{ estado_caja }}" data-contexto="{{ contexto.empresa.pk }}-{{ contexto.punto.pk }}" data-clientes="{% url 'buscar_cliente' %}" data-ingreso="{% url 'ingresar' %}" data-clave="{% url 'cambiar_clave' %}">
+<div class="app" id="app" data-negocio="{{ config.negocio }}" data-catalogo="{% url 'productos' %}" data-inventario="{% url 'inventario' %}" data-ventas="{% url 'historial' %}" data-ajustes="{% url 'ajustes' %}" data-photos="{% static 'caja/fotos/' %}" data-caja-estado="{{ estado_caja }}" data-contexto="{{ contexto.empresa.pk }}-{{ contexto.punto.pk }}" data-clientes="{% url 'buscar_cliente' %}" data-ingreso="{% url 'ingresar' %}" data-clave="{% url 'cambiar_clave' %}">
   <a class="skip-link" href="#contenido">Ir al contenido</a>
   <aside class="sidebar">
     <a class="brand" href="#venta">
@@ -104,7 +104,7 @@
         </div>
         <div class="pedido-acciones">
           <button class="primary cobrar" id="boton-cobrar" type="submit" form="cobro" disabled><svg aria-hidden="true"><use href="#i-cobrar"/></svg><span>Registrar cobro</span></button>
-          <div class="pedido-acciones-secundarias"><button class="text-button guardar-borrador" id="guardar-borrador" type="button" hidden>Guardar borrador</button></div>
+          
         </div>
       </aside>
     </section>
@@ -154,6 +154,8 @@
         <h3>Controles</h3>
         <label>Descuento máximo sin autorización (%)<input name="descuento_maximo" type="number" min="0" max="100" step="1" value="{{ config.descuento_maximo }}" required></label>
         <p class="muted">Un descuento mayor necesita el usuario y la clave o PIN de una persona de Supervisión.</p>
+        <label class="checkbox"><input name="exigir_receta" type="checkbox" {% if config.exigir_receta %}checked{% endif %}><span>Vender solo productos con receta e inventario suficiente</span></label>
+        <p class="muted">Recomendado. Si lo desactivas, los productos sin receta se venden sin descontar inventario.</p>
         <h3>Comprobante</h3>
         <label>Aviso de privacidad<textarea name="aviso_privacidad" maxlength="600" rows="4">{{ config.aviso_privacidad }}</textarea></label>
         <p class="muted">Se imprime en los comprobantes con datos del cliente. Cada comprobante conserva el texto vigente al cobrar.</p>
@@ -179,10 +181,10 @@
     <div class="form-grid"><label>Precio (USD)<input name="precio" type="text" inputmode="decimal" placeholder="0,00" maxlength="8" required></label><label>Código<input name="codigo" maxlength="25" placeholder="Automático"></label></div>
     <label>Tarifa IVA<select name="tarifa"><option value="">0 % (predeterminada)</option>{% for tarifa in tarifas %}<option value="{{ tarifa.pk }}">{{ tarifa }}</option>{% endfor %}</select></label>
     <label>Tipo de producto<select name="tipo">{% for valor, etiqueta in tipos_productos %}<option value="{{ valor }}">{{ etiqueta }}</option>{% endfor %}</select></label>
-    <label>Control de inventario<select name="control"><option value="receta">Por receta</option><option value="unidad">Por unidad</option></select></label>
     <label class="checkbox"><input name="activo" type="checkbox" checked> Disponible para la venta</label>
     <label class="checkbox"><input name="visible_en_menu" type="checkbox" checked> Mostrar en el menú de caja</label>
-    <fieldset class="recipe-editor"><legend>Receta por porción</legend><p class="muted">El inventario descuenta estas cantidades al vender.</p><div id="receta-lista"></div><button class="secondary" id="agregar-ingrediente" type="button"><svg aria-hidden="true"><use href="#i-plus"/></svg> Agregar ingrediente</button></fieldset>
+    <p class="muted">La receta de cada tamaño, sus medidas y el empaque se editan en <strong>Gestión → Recetas y medidas</strong>. Un producto sin receta no se puede vender.</p>
+    <a class="secondary" id="producto-receta" href="#" hidden>Editar receta y medidas</a>
     <p id="producto-estado" class="notice" role="status" hidden></p>
     <div class="form-actions"><button class="secondary" type="button" id="cancelar-producto">Cancelar</button><button class="primary" type="submit">Guardar producto</button></div>
   </form>
@@ -209,6 +211,8 @@
       <p class="muted" id="insumo-saldo"></p>
       <label>Operación<select name="operacion"><option value="entrada">Reposición</option><option value="ajuste">Ajuste por conteo</option><option value="merma">Registrar merma</option><option value="umbral">Solo mínimo</option></select></label>
       <label id="insumo-cantidad-label"><span id="insumo-cantidad-texto">Cantidad a agregar</span><input name="cantidad" type="number" min="0.001" max="100000000" step="0.001"></label>
+      <label class="checkbox" id="insumo-presentacion-campo" hidden><input name="en_presentaciones" type="checkbox"> <span id="insumo-presentacion-texto"></span></label>
+      <p class="muted" id="insumo-equivalencia" role="status"></p>
     </div>
     <label><span id="insumo-minimo-texto">Stock mínimo</span><input name="minimo" type="number" min="0" max="100000000" step="0.001" value="0" required></label>
     <p id="insumo-estado" class="notice" role="status" hidden></p>
@@ -229,9 +233,8 @@
 {{ productos|json_script:'catalogo-json' }}
 {{ insumos|json_script:'insumos-json' }}
 {{ config_json|json_script:'config-json' }}
-{{ borrador|json_script:'borrador-json' }}
 {{ permisos_lista|json_script:'permisos-json' }}
-<script defer src="{% static 'caja/caja.js' %}?v=operacion-local-1"></script>
+<script defer src="{% static 'caja/caja.js' %}?v=en-vivo-1"></script>
 <script defer src="{% static 'caja/tablet.js' %}"></script>
 </body>
 </html>

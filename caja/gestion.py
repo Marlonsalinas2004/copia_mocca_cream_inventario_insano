@@ -16,8 +16,10 @@ from django.views.decorators.http import require_GET, require_http_methods
 
 from . import models as m
 from .finanzas import finanzas
-from .inventario import mover_stock
+from .inventario import fraccion_invalida, mensaje_unidades, mover_stock
+from .recetas import panel_conteo, panel_recetas
 from .acceso import validar_clave, validar_pin
+from .peticiones import coincide
 from .operaciones import ErrorOperacion, contexto, dinero, emitir, redondear, saldo_caja, sesion_abierta
 from .permisos import (PERMISOS, PERMISOS_POR_ROL, SECCIONES_GESTION, Autorizacion, AutorizacionInvalida, RequiereAutorizacion, SinPermiso,
                        auditar, comprobantes_visibles, denegar, requiere, resolver_autorizante)
@@ -34,13 +36,13 @@ CATALOGOS = {
     'categorias': ('Categorías', m.Categoria, ['nombre', 'orden', 'activo']),
     'iva': ('Tarifas de IVA', m.TarifaIVA, ['codigo_sri', 'porcentaje', 'descripcion']),
     'unidades': ('Unidades de medida', m.UnidadMedida, ['nombre', 'abreviatura']),
-    'variantes': ('Variantes', m.Variante, ['producto', 'nombre', 'precio_centavos', 'porcion_base', 'max_sabores', 'toppings_incluidos', 'principal', 'activo']),
+    'variantes': ('Variantes', m.Variante, ['producto', 'nombre', 'tamano', 'precio_centavos', 'porcion_base', 'max_sabores', 'toppings_incluidos', 'principal', 'receta_confirmada', 'activo']),
     'recetas': ('Recetas de variantes', m.RecetaVariante, ['variante', 'insumo', 'cantidad']),
     'grupos': ('Grupos de opciones', m.GrupoOpciones, ['nombre', 'tipo_consumo', 'min_seleccion', 'max_seleccion']),
     'asignaciones': ('Grupos por producto', m.ProductoGrupo, ['producto', 'grupo']),
     'opciones': ('Opciones y toppings', m.Opcion, ['grupo', 'insumo', 'producto_extra', 'nombre', 'precio_extra', 'cantidad_consumo', 'activo']),
     'formas': ('Formas de pago', m.FormaPago, ['codigo', 'codigo_sri', 'nombre', 'activa']),
-    'insumos': ('Fichas de insumos', m.Insumo, ['nombre', 'medida', 'tipo', 'minimo', 'costo_unitario', 'activo']),
+    'insumos': ('Fichas de insumos', m.Insumo, ['nombre', 'medida', 'tipo', 'presentacion', 'contenido_presentacion', 'minimo', 'costo_unitario', 'activo']),
 }
 
 GRUPOS_CATALOGO = {
@@ -57,7 +59,7 @@ COLUMNAS = {'operadores': ['usuario', 'nombre', 'rol', 'local', 'activo', 'ultim
 
 RUTAS_EMPRESA = {
     m.Local: 'empresa', m.Operador: 'empresa', m.Cliente: 'empresa', m.Proveedor: 'empresa',
-    m.Categoria: 'empresa', m.Insumo: 'empresa', m.GrupoOpciones: 'empresa', m.Producto: 'empresa',
+    m.Categoria: 'empresa', m.Insumo: 'empresa', m.Tamano: 'empresa', m.GrupoOpciones: 'empresa', m.Producto: 'empresa',
     m.PuntoEmision: 'local__empresa', m.Variante: 'producto__empresa', m.RecetaVariante: 'variante__producto__empresa',
     m.ProductoGrupo: 'producto__empresa', m.Opcion: 'grupo__empresa',
 }
@@ -81,6 +83,27 @@ def secciones_visibles(ctx):
     return [(codigo, etiqueta) for codigo, etiqueta, permiso in SECCIONES if ctx.puede(permiso)]
 
 
+class CampoDolares(forms.DecimalField):
+    """Se escribe en dólares (3.60) y se guarda en centavos (360), como el resto de importes del sistema."""
+
+    def __init__(self, **kwargs):
+        super().__init__(min_value=0, max_value=99999, max_digits=7, decimal_places=2, **kwargs)
+        self.widget.attrs.update({'step': '0.01', 'inputmode': 'decimal'})
+
+    def prepare_value(self, value):
+        return (Decimal(value) / 100).quantize(Decimal('0.01')) if isinstance(value, int) else value
+
+    def clean(self, value):
+        dolares = super().clean(value)
+        return None if dolares is None else int((dolares * 100).to_integral_value(rounding=ROUND_HALF_UP))
+
+    def has_changed(self, initial, data):
+        try:
+            return self.clean(data) != initial
+        except forms.ValidationError:
+            return True
+
+
 def formulario_catalogo(recurso, ctx, datos=None, instancia=None):
     _, modelo, campos = CATALOGOS[recurso]
     formulario = modelform_factory(modelo, fields=campos)(datos, instance=instancia)
@@ -102,7 +125,9 @@ def formulario_catalogo(recurso, ctx, datos=None, instancia=None):
         formulario.fields['codigo'].disabled = True
     if recurso in ('variantes', 'opciones'):
         campo = 'precio_centavos' if recurso == 'variantes' else 'precio_extra'
-        formulario.fields[campo].label = 'Precio en centavos USD'
+        formulario.fields[campo] = CampoDolares(label='Precio (USD)' if recurso == 'variantes' else 'Precio adicional (USD)',
+                                                help_text='En dólares, por ejemplo 3.60.' if recurso == 'variantes'
+                                                else 'En dólares. 0 si no tiene recargo.')
     if recurso == 'variantes':
         formulario.fields['porcion_base'].label = 'Porción base'
         formulario.fields['max_sabores'].label = 'Máximo de sabores'
@@ -112,6 +137,12 @@ def formulario_catalogo(recurso, ctx, datos=None, instancia=None):
 
 def validar_catalogo(recurso, formulario, ctx):
     datos = formulario.cleaned_data
+    if recurso == 'insumos' and datos.get('medida') and fraccion_invalida(
+            datos['medida'].abreviatura, datos.get('minimo'), datos.get('contenido_presentacion')):
+        raise ErrorOperacion(mensaje_unidades(datos['nombre']))
+    if recurso in ('recetas', 'opciones') and datos.get('insumo') and fraccion_invalida(
+            datos['insumo'].unidad, datos.get('cantidad'), datos.get('cantidad_consumo')):
+        raise ErrorOperacion(mensaje_unidades(datos['insumo'].nombre))
     if recurso in ('locales', 'puntos') and not (datos['codigo'].isascii() and len(datos['codigo']) == 3 and datos['codigo'].isdecimal()):
         raise ErrorOperacion('El código debe tener tres dígitos.')
     if recurso == 'empresas' and datos['ruc'] and not re.fullmatch(r'[0-9]{13}', datos['ruc']):
@@ -122,7 +153,9 @@ def validar_catalogo(recurso, formulario, ctx):
         raise ErrorOperacion('El máximo de opciones debe cubrir el mínimo y ser de hasta 20.')
     if recurso == 'recetas' and datos['cantidad'] <= 0:
         raise ErrorOperacion('La receta requiere una cantidad mayor que cero.')
-    if recurso in ('variantes', 'opciones', 'insumos') and any(datos.get(k, 0) < 0 for k in ('porcion_base', 'cantidad_consumo', 'minimo', 'costo_unitario')):
+    if recurso == 'insumos' and datos['presentacion'] and not datos['contenido_presentacion']:
+        raise ErrorOperacion('Indica cuántas unidades trae cada presentación, por ejemplo 3785 ml por galón.')
+    if recurso in ('variantes', 'opciones', 'insumos') and any(datos.get(k, 0) < 0 for k in ('porcion_base', 'cantidad_consumo', 'minimo', 'costo_unitario', 'contenido_presentacion')):
         raise ErrorOperacion('Las cantidades y los costos deben ser positivos o cero.')
     if recurso == 'opciones' and datos['producto_extra'] and datos['producto_extra'].tipo != m.TipoProducto.TOPPING:
         raise ErrorOperacion('El producto adicional debe ser del tipo Topping.')
@@ -242,6 +275,15 @@ def valor_celda(objeto, campo):
     return '—' if valor is None or valor == '' else str(valor)
 
 
+def buscar_en_catalogo(listado, columnas, busqueda):
+    """Filtra por todas las palabras escritas, en cualquier columna visible del catálogo."""
+    if not busqueda.split():
+        return listado
+    relaciones = [campo for campo in columnas if listado.model._meta.get_field(campo).is_relation]
+    return [objeto for objeto in listado.select_related(*relaciones)
+            if coincide(' '.join([str(objeto), *(valor_celda(objeto, c) for c in columnas)]), busqueda)]
+
+
 def cabecera(formulario, modelo, campo):
     if campo in ('precio_centavos', 'precio_extra'):
         return 'Precio (USD)'
@@ -269,6 +311,13 @@ class LineaCompra(forms.Form):
     def __init__(self, *args, ctx, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['insumo'].queryset = m.Insumo.objects.filter(activo=True, empresa=ctx.empresa)
+        self.fields['insumo'].label_from_instance = lambda insumo: f'{insumo.nombre} ({insumo.unidad})'
+
+    def clean(self):
+        datos = super().clean()
+        if datos.get('insumo') and fraccion_invalida(datos['insumo'].unidad, datos.get('cantidad')):
+            self.add_error('cantidad', mensaje_unidades(datos['insumo'].nombre))
+        return datos
 
 
 LineasCompra = formset_factory(LineaCompra, extra=3, min_num=1, max_num=20, validate_min=True, validate_max=True)
@@ -403,10 +452,13 @@ def panel_auditoria(request, ctx):
     usuario = request.GET.get('usuario', '').strip()[:50]
     if usuario:
         registros_bitacora = registros_bitacora.filter(operador__usuario=usuario)
+    busqueda = request.GET.get('q', '').strip()[:100]
+    for termino in busqueda.split():
+        registros_bitacora = registros_bitacora.filter(descripcion__icontains=termino)
     grupos = sorted({accion.split('.')[0] for accion in m.RegistroAuditoria.objects.filter(empresa=ctx.empresa)
                      .values_list('accion', flat=True).distinct()})
     return {'pagina': Paginator(registros_bitacora, 40).get_page(request.GET.get('pagina')), 'filtro': filtro,
-            'usuario': usuario, 'grupos': grupos}
+            'usuario': usuario, 'grupos': grupos, 'busqueda': busqueda}
 
 
 @never_cache
@@ -444,9 +496,10 @@ def gestion(request):
                 return redirect(f'{url_gestion(seccion, "Registro guardado.")}&recurso={recurso}')
             except ErrorOperacion as exc:
                 formulario.add_error(None, str(exc))
-        pagina = Paginator(listado, 20).get_page(request.GET.get('pagina'))
         columnas = COLUMNAS.get(recurso, campos[:5])
-        catalogo = {'nombre': CATALOGOS[recurso][0], 'form': formulario, 'pagina': pagina,
+        busqueda = request.GET.get('q', '').strip()[:100]
+        pagina = Paginator(buscar_en_catalogo(listado, columnas, busqueda), 20).get_page(request.GET.get('pagina'))
+        catalogo = {'nombre': CATALOGOS[recurso][0], 'form': formulario, 'pagina': pagina, 'busqueda': busqueda,
                     'cabeceras': [cabecera(formulario, modelo, campo) for campo in columnas],
                     'filas': [(fila.pk, [valor_celda(fila, campo) for campo in columnas]) for fila in pagina]}
         if recurso == 'operadores':
@@ -464,13 +517,6 @@ def gestion(request):
                 return redirect(url_gestion(seccion, f'Compra {registrada.numero_factura} registrada.'))
             except ErrorOperacion as exc:
                 compra.add_error(None, str(exc))
-    if seccion == 'pedidos' and accion == 'preparacion':
-        estado = request.POST.get('estado')
-        venta_id = request.POST.get('venta', '')
-        if estado in m.Venta.Preparacion.values and venta_id.isdecimal():
-            m.Venta.objects.filter(pk=venta_id, punto__local=ctx.local, estado=m.Venta.Estado.EMITIDA).update(preparacion=estado)
-            return redirect(url_gestion(seccion, 'Estado de preparación actualizado.'))
-        error = 'Selecciona un estado válido.'
     if seccion == 'documentos' and accion == 'anular':
         if not request.POST.get('documento', '').isdecimal():
             return HttpResponseForbidden('Documento inválido.')
@@ -483,21 +529,37 @@ def gestion(request):
                 autorizar_documento = int(request.POST['documento'])
     if seccion == 'auditoria':
         auditoria = panel_auditoria(request, ctx)
-    clientes = None
-    if seccion == 'clientes':
-        clientes, respuesta = panel_clientes(request, ctx)
+    clientes = recetas = conteo = None
+    paneles = {'clientes': panel_clientes, 'recetas': panel_recetas, 'conteo': panel_conteo}
+    if seccion in paneles:
+        datos_panel, respuesta = paneles[seccion](request, ctx)
         if respuesta is not None:
             return respuesta
+        clientes, recetas, conteo = (datos_panel if seccion == clave else None for clave in ('clientes', 'recetas', 'conteo'))
     ver_costos = ctx.puede('costos.ver')
-    compras = m.Compra.objects.filter(local=ctx.local).select_related('proveedor').prefetch_related('detalles__insumo').order_by('-pk')[:30] if compra else []
-    pedidos = m.Venta.objects.filter(punto__local=ctx.local, estado=m.Venta.Estado.EMITIDA).prefetch_related('detalles').order_by('-pk')[:30] if seccion == 'pedidos' else []
-    borradores = m.Venta.objects.filter(punto=ctx.punto, estado=m.Venta.Estado.BORRADOR).order_by('-pk')[:30] if seccion == 'pedidos' else []
-    documentos = comprobantes_visibles(ctx).select_related('venta', 'punto__local').order_by('-pk')[:30] if seccion == 'documentos' else []
+    busqueda = request.GET.get('q', '').strip()[:100]
+    compras = documentos = None
+    if compra:
+        listado = m.Compra.objects.filter(local=ctx.local).select_related('proveedor').prefetch_related('detalles__insumo').order_by('-pk')
+        for termino in busqueda.split():
+            listado = listado.filter(Q(numero_factura__icontains=termino) | Q(proveedor__nombre__icontains=termino)
+                                     | Q(detalles__insumo__nombre__icontains=termino)).distinct()
+        compras = Paginator(listado, 20).get_page(request.GET.get('pagina'))
+    if seccion == 'documentos':
+        listado = comprobantes_visibles(ctx).select_related('venta', 'punto__local').order_by('-pk')
+        for termino in busqueda.split():
+            numero = termino.lstrip('#').split('-')[-1].lstrip('0')
+            filtro = Q(venta__comprador__nombre__icontains=termino) | Q(venta__comprador__identificacion__startswith=termino)
+            if numero.isdecimal():
+                filtro |= Q(secuencial=int(numero)) | Q(venta_id=int(numero))
+            listado = listado.filter(filtro)
+        documentos = Paginator(listado, 20).get_page(request.GET.get('pagina'))
     return render(request, 'gestion.html', {'ctx': ctx, 'seccion': seccion, 'secciones': visibles,
         'recursos': [(clave, CATALOGOS[clave][0]) for clave in recursos], 'recurso': recurso, 'objeto': objeto, 'catalogo': catalogo,
         'error': error, 'mensaje': request.GET.get('mensaje', ''), 'compra': compra, 'lineas': lineas, 'compras': compras,
-        'ver_costos': ver_costos, 'pedidos': pedidos, 'estados': m.Venta.Preparacion.choices, 'auditoria': auditoria,
-        'documentos': documentos, 'borradores': borradores, 'autorizar_documento': autorizar_documento, 'clientes': clientes})
+        'ver_costos': ver_costos, 'auditoria': auditoria,
+        'documentos': documentos, 'busqueda': busqueda, 'autorizar_documento': autorizar_documento, 'clientes': clientes,
+        'recetas': recetas, 'conteo': conteo})
 
 
 @never_cache

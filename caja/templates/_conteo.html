@@ -1,0 +1,22 @@
+<section class="surface gestion-box">
+  <div class="section-head"><div><h2>Conteo de inventario</h2><p>Cuenta lo que hay físicamente en {{ ctx.local.nombre }} y escríbelo aquí. Puedes contar por presentación (galones, fundas, tortas) más lo suelto. Las filas vacías no cambian. La primera vez que cuentas un insumo se registra como <strong>stock inicial</strong>; después, como <strong>ajuste por conteo</strong>.</p></div></div>
+  <nav class="gestion-tabs" aria-label="Filtrar por tipo de insumo">
+    <a class="chip" href="?seccion=conteo" {% if not conteo.tipo %}aria-current="page"{% endif %}>Todos</a>
+    {% for valor, etiqueta in conteo.tipos %}<a class="chip" href="?seccion=conteo&amp;tipo={{ valor|urlencode }}" {% if conteo.tipo == valor %}aria-current="page"{% endif %}>{{ etiqueta }}</a>{% endfor %}
+  </nav>
+  {% if conteo.error %}<p class="notice error" role="alert">{{ conteo.error }}</p>{% endif %}
+  <div class="buscador" role="search"><label><span class="sr-only">Filtrar insumos</span><input type="search" data-filtrar-filas="tabla-conteo" maxlength="100" autocomplete="off" placeholder="Filtrar insumos…"></label><span class="muted" data-filtro-cuenta="tabla-conteo" role="status"></span></div>
+  <form method="post" class="conteo-form">{% csrf_token %}<input type="hidden" name="accion" value="conteo">
+    <div class="table-wrap"><table><thead><tr><th scope="col">Insumo</th><th scope="col">En sistema</th><th scope="col">Presentaciones contadas</th><th scope="col">Sueltas</th><th scope="col">Mínimo</th></tr></thead><tbody id="tabla-conteo">
+      {% for fila in conteo.filas %}{% with i=fila.insumo %}<tr>
+        <th scope="row">{{ i.nombre }} <small class="muted">{{ i.get_tipo_display }}</small></th>
+        <td>{{ fila.saldo|floatformat:'-3' }} {{ i.unidad }}{% if fila.bajo %} <span class="pill low">Bajo</span>{% endif %}</td>
+        <td>{% if i.presentacion and i.contenido_presentacion %}<label><span class="sr-only">{{ i.presentacion }} de {{ i.nombre }}</span><input name="p{{ i.pk }}" value="{{ fila.paquetes }}" inputmode="decimal" maxlength="12" placeholder="0"></label><small class="muted">{{ i.presentacion }} = {{ i.contenido_presentacion|floatformat:'-3' }} {{ i.unidad }}</small>{% else %}—{% endif %}</td>
+        <td><label><span class="sr-only">{{ i.unidad }} sueltos de {{ i.nombre }}</span><input name="u{{ i.pk }}" value="{{ fila.sueltas }}" inputmode="decimal" maxlength="14" placeholder="0"></label><small class="muted">{{ i.unidad }}</small></td>
+        <td>{{ i.minimo|floatformat:'-3' }} {{ i.unidad }}</td>
+      </tr>{% endwith %}{% empty %}<tr><td class="table-empty" colspan="5">No hay insumos. Créalos en Gestión → Catálogos → Fichas de insumos.</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% if conteo.pedir_autorizacion %}{% include '_autorizacion.html' with texto='Corregir existencias que ya tenían movimientos requiere la autorización de Supervisión. Para el stock inicial no hace falta.' %}{% endif %}
+    <div class="form-actions"><button class="primary" type="submit">Guardar conteo</button></div>
+  </form>
+</section>

@@ -36,8 +36,6 @@ let insumos = new Map(JSON.parse(id('insumos-json').textContent).map(insumo => [
 let categoriaActiva = null;
 let intento = null;
 let cobroEnCurso = false;
-let borradorActivo = null;
-let guardandoBorrador = false;
 let productoEditado = null;
 let pedido = new Map();
 let guardarToast;
@@ -142,7 +140,6 @@ function restaurarPedido() {
     const sesion = JSON.parse(sessionStorage.getItem(claveSesion));
     if (!sesion) return;
     intento = sesion.intento;
-    borradorActivo = sesion.borrador || null;
     for (const [clave, valor] of sesion.pedido) {
       const datos = typeof valor === 'number' ? { producto: Number(clave), cantidad: valor } : valor;
       const producto = productos.get(datos.producto);
@@ -164,7 +161,7 @@ function restaurarPedido() {
 
 function guardarPedido() {
   try {
-    sessionStorage.setItem(claveSesion, JSON.stringify({ pedido: [...pedido], intento, borrador: borradorActivo, pago: medioActual(), recibido: id('recibido').value }));
+    sessionStorage.setItem(claveSesion, JSON.stringify({ pedido: [...pedido], intento, pago: medioActual(), recibido: id('recibido').value }));
   } catch {
     // La sesión puede seguir operando en memoria.
   }
@@ -204,24 +201,6 @@ function varianteLinea(linea) {
 
 function lineaBase(producto, variante = null, opciones = []) {
   return { producto, variante, opciones: [...opciones].sort((a, b) => a - b) };
-}
-
-function retomarBorrador() {
-  const guardado = JSON.parse(id('borrador-json').textContent);
-  if (!guardado || intento) return;
-  limpiarPedido();
-  borradorActivo = { id: guardado.id, token: guardado.token };
-  for (const fila of guardado.pedido) {
-    const producto = productos.get(fila.producto);
-    const legadas = (fila.toppings || []).map(extra => producto?.grupos.flatMap(g => g.opciones).find(op => op.extra === extra)?.id).filter(Boolean);
-    const linea = { ...lineaBase(fila.producto, fila.variante, [...new Set([...fila.opciones, ...legadas])]), cantidad: fila.cantidad };
-    if (lineaDisponible(linea)) pedido.set(claveLinea(linea), linea);
-  }
-  const url = new URL(location.href);
-  url.searchParams.delete('borrador');
-  history.replaceState(null, '', url);
-  aviso(id('estado'), `Borrador #${guardado.id} cargado. Revisa la orden antes de cobrar.`);
-  guardarPedido();
 }
 
 function lineaDisponible(linea) {
@@ -281,6 +260,7 @@ function restantesPedido() {
 }
 
 function hayStock(linea, saldos = restantesPedido()) {
+  if (varianteLinea(linea)?.sin_receta) return false;
   const prueba = new Map(saldos);
   descontarReceta(prueba, linea, 1);
   return [...prueba.values()].every(saldo => saldo >= 0);
@@ -370,8 +350,9 @@ function renderizarCatalogo() {
     const seleccion = requiereSeleccion(producto);
     const pendiente = !producto.activo && producto.precio === 0;
     const agotado = !pendiente && !producto.variantes.some(variante => hayStock(lineaBase(producto.id, variante.id), new Map()));
+    const sinReceta = producto.variantes.length > 0 && producto.variantes.every(variante => variante.sin_receta);
     const base = producto.variantes.length ? Math.min(...producto.variantes.map(v => v.precio)) : producto.precio;
-    const precio = pendiente ? 'Precio pendiente' : agotado ? 'No disponible'
+    const precio = pendiente ? 'Precio pendiente' : sinReceta ? 'Sin receta' : agotado ? 'Sin inventario'
       : `${producto.variantes.length > 1 ? 'Desde ' : ''}${usd(base)}`;
     const seleccionar = boton('', 'product-select', () => seleccion ? abrirToppings(producto) : agregarProducto(lineaBase(producto.id)));
     tarjeta.dataset.producto = producto.id;
@@ -530,9 +511,7 @@ function renderizarPago() {
   id('total').textContent = usd(total);
   id('ver-orden').querySelector('strong').textContent = usd(total);
   id('stock-pedido-aviso').hidden = !stockAgotado;
-  id('guardar-borrador').hidden = !pedido.size || !permisos.has('venta.borrador');
-  id('guardar-borrador').disabled = bloqueado || guardandoBorrador || stockAgotado;
-  botonCobrar.disabled = cobroEnCurso || guardandoBorrador || !pedido.size || stockAgotado || (!intento && (cajaCerrada || !efectivoValido || !importesValidos));
+  botonCobrar.disabled = cobroEnCurso || !pedido.size || stockAgotado || (!intento && (cajaCerrada || !efectivoValido || !importesValidos));
   botonCobrar.querySelector('span').textContent = cobroEnCurso ? 'Registrando venta…' : intento ? 'Reintentar el mismo cobro' : 'Registrar cobro';
 }
 
@@ -592,7 +571,6 @@ function renderizarPedido() {
 
 function limpiarPedido() {
   pedido.clear();
-  borradorActivo = null;
   cobro.reset();
   reiniciarBusquedaCliente();
   medios.find(medio => medio.value === config.pago_predeterminado).checked = true;
@@ -630,7 +608,7 @@ cobro.addEventListener('submit', async evento => {
   if (botonCobrar.disabled) return;
   const pago = medioActual();
   const { total, descuento, propina, pagos, recibido } = valoresCobro();
-  intento ??= { token: borradorActivo?.token || crearToken(), pago, pedido: [...pedido.values()], total, recibido, pagos, descuento, propina, comprador: datosComprador() };
+  intento ??= { token: crearToken(), pago, pedido: [...pedido.values()], total, recibido, pagos, descuento, propina, comprador: datosComprador() };
   cobroEnCurso = true;
   guardarPedido();
   actualizarBotonesCatalogo();
@@ -677,21 +655,6 @@ cobro.addEventListener('submit', async evento => {
 });
 
 id('busqueda').addEventListener('input', renderizarCatalogo);
-id('guardar-borrador').addEventListener('click', async () => {
-  guardandoBorrador = true;
-  renderizarPago();
-  try {
-    const guardado = await solicitar(app.dataset.borrador, { pedido: [...pedido.values()], borrador: borradorActivo?.id });
-    borradorActivo = { id: guardado.id, token: guardado.token };
-    guardarPedido();
-    aviso(id('estado'), `Borrador #${guardado.id} guardado. Puedes retomarlo en Gestión → Preparación.`);
-  } catch (fallo) {
-    aviso(id('estado'), [400, 403, 409].includes(fallo.status) ? fallo.message : 'No se pudo guardar el borrador.', 'error');
-  } finally {
-    guardandoBorrador = false;
-    renderizarPago();
-  }
-});
 accesoOrden.addEventListener('click', () => {
   if (!formatoCompacto.matches || panelOrden.open) return;
   panelOrden.append(orden);
@@ -812,9 +775,21 @@ toppingsForm.addEventListener('submit', evento => {
   else aviso(id('toppings-estado'), 'No fue posible agregar otra porción con esta selección.', 'error');
 });
 
+// Porciones que alcanzan con el inventario actual para cada tamaño (incluye el empaque del tamaño).
+function porcionesVariante(variante) {
+  if (!variante.receta.length) return null;
+  return Math.min(...variante.receta.map(ingrediente => Math.floor((insumos.get(ingrediente.insumo)?.existencia || 0) / ingrediente.cantidad)));
+}
+
 function porcionesDisponibles(producto) {
-  if (!producto.receta.length) return null;
-  return Math.min(...producto.receta.map(ingrediente => Math.floor((insumos.get(ingrediente.insumo)?.existencia || 0) / ingrediente.cantidad)));
+  const valores = producto.variantes.map(porcionesVariante).filter(valor => valor !== null);
+  return valores.length ? Math.max(...valores) : null;
+}
+
+function textoPorciones(producto) {
+  if (producto.variantes.every(variante => !variante.receta.length)) return 'Sin receta';
+  if (producto.variantes.length === 1) return String(porcionesVariante(producto.variantes[0]) ?? 'Sin receta');
+  return producto.variantes.map(variante => `${variante.nombre.charAt(0)} ${porcionesVariante(variante) ?? '—'}`).join(' · ');
 }
 
 function renderizarAdmin() {
@@ -830,16 +805,23 @@ function renderizarAdmin() {
     nombre.append(productoCelda);
     const disponibilidad = elemento('td');
     const porciones = porcionesDisponibles(producto);
+    const sinReceta = porciones === null;
     const textoEstado = !producto.activo ? (producto.precio ? 'Inactivo' : 'Precio pendiente')
       : producto.tipo === 'topping' ? 'Como extra' : !producto.visible_en_menu ? 'Fuera del menú'
-        : porciones === 0 ? 'Agotado' : 'Disponible';
-    disponibilidad.append(elemento('span', textoEstado, `pill${textoEstado === 'Disponible' ? ' available' : porciones === 0 ? ' low' : ''}`));
+        : sinReceta ? 'Sin receta' : porciones === 0 ? 'Sin inventario' : 'Disponible';
+    disponibilidad.append(elemento('span', textoEstado, `pill${textoEstado === 'Disponible' ? ' available' : ['Sin inventario', 'Sin receta'].includes(textoEstado) ? ' low' : ''}`));
+    if (producto.variantes.some(variante => variante.receta.length && !variante.confirmada)) {
+      disponibilidad.append(' ', elemento('span', 'Medidas estimadas', 'pill'));
+    }
     const accion = elemento('td', '', 'table-action');
     const editar = boton('Editar', 'secondary', () => abrirProducto(producto));
     editar.setAttribute('aria-label', `Editar ${producto.nombre}`);
-    accion.append(editar);
+    const receta = elemento('a', 'Receta', 'secondary');
+    receta.href = producto.recetas_url;
+    receta.setAttribute('aria-label', `Receta y medidas de ${producto.nombre}`);
+    accion.append(editar, receta);
     fila.append(nombre, elemento('td', producto.categoria), elemento('td', producto.precio ? usd(producto.precio) : '—'), disponibilidad,
-      elemento('td', porciones ?? 'Sin receta'), accion);
+      elemento('td', textoPorciones(producto)), accion);
     return fila;
   });
   id('tabla-productos').replaceChildren(...(filas.length ? filas : [filaMensaje(6, 'No se encontraron productos.')]));
@@ -847,34 +829,6 @@ function renderizarAdmin() {
 
 const dialogo = id('producto-modal');
 const formularioProducto = id('producto-form');
-const editorReceta = id('receta-lista');
-
-function agregarIngrediente(ingrediente, enfocar = false) {
-  if (editorReceta.children.length >= 30) return;
-  const fila = elemento('div', '', 'recipe-row');
-  const seleccion = elemento('select');
-  seleccion.required = true;
-  seleccion.setAttribute('aria-label', 'Insumo');
-  seleccion.append(new Option('Elige un insumo', ''), ...[...insumos.values()].map(insumo => new Option(`${insumo.nombre} (${insumo.unidad})`, insumo.id)));
-  seleccion.value = ingrediente?.insumo ?? '';
-  const cantidad = elemento('input');
-  cantidad.type = 'number';
-  cantidad.min = 0.001;
-  cantidad.step = 0.001;
-  cantidad.max = 1000000;
-  cantidad.required = true;
-  cantidad.placeholder = 'Cantidad';
-  cantidad.setAttribute('aria-label', 'Cantidad por porción');
-  cantidad.value = ingrediente?.cantidad ?? '';
-  const quitar = boton('', 'icon-button', () => { fila.remove(); id('agregar-ingrediente').focus(); });
-  quitar.setAttribute('aria-label', 'Quitar ingrediente');
-  quitar.append(icono('cerrar'));
-  fila.append(seleccion, cantidad, quitar);
-  editorReceta.append(fila);
-  if (enfocar) seleccion.focus();
-}
-
-id('agregar-ingrediente').addEventListener('click', () => agregarIngrediente(null, true));
 
 function abrirProducto(producto) {
   productoEditado = producto;
@@ -886,12 +840,12 @@ function abrirProducto(producto) {
   campos.precio.value = producto?.precio ? decimal(producto.precio) : '';
   campos.codigo.value = producto?.codigo || '';
   campos.tarifa.value = producto?.tarifa || '';
-  campos.control.value = producto?.control || 'receta';
   campos.activo.checked = producto?.activo ?? true;
   campos.visible_en_menu.checked = producto?.visible_en_menu ?? true;
   campos.tipo.value = producto?.tipo || 'regular';
-  editorReceta.replaceChildren();
-  for (const ingrediente of producto?.receta || []) agregarIngrediente(ingrediente);
+  const enlaceReceta = id('producto-receta');
+  enlaceReceta.hidden = !producto;
+  if (producto) enlaceReceta.href = producto.recetas_url;
   const categorias = [...new Set([...productos.values()].map(p => p.categoria))];
   id('opciones-categoria').replaceChildren(...categorias.map(categoria => new Option(categoria, categoria)));
   aviso(id('producto-estado'), '');
@@ -912,19 +866,12 @@ formularioProducto.addEventListener('submit', async evento => {
   }
   const guardar = formularioProducto.querySelector('[type=submit]');
   const actual = productoEditado;
-  const receta = [...editorReceta.children].map(fila => ({
-    insumo: Number(fila.querySelector('select').value), cantidad: fila.querySelector('input').valueAsNumber,
-  }));
-  if (new Set(receta.map(ingrediente => ingrediente.insumo)).size !== receta.length) {
-    aviso(id('producto-estado'), 'Selecciona cada insumo una sola vez en la receta.', 'error');
-    return;
-  }
   guardar.disabled = true;
   try {
     const producto = await solicitar(actual?.url || app.dataset.catalogo, {
       nombre: campos.nombre.value, categoria: campos.categoria.value, precio, activo: campos.activo.checked,
       subcategoria: campos.subcategoria.value, visible_en_menu: campos.visible_en_menu.checked,
-      tipo: campos.tipo.value, receta, codigo: campos.codigo.value, tarifa: campos.tarifa.value, control: campos.control.value,
+      tipo: campos.tipo.value, codigo: campos.codigo.value, tarifa: campos.tarifa.value,
     });
     productos.set(producto.id, producto);
     sincronizarCatalogo([...productos.values()]);
@@ -942,6 +889,8 @@ formularioProducto.addEventListener('submit', async evento => {
 const numeroEntero = new Intl.NumberFormat('es-EC', { maximumFractionDigits: 3 });
 const medida = (cantidad, unidad) => `${numeroEntero.format(cantidad)} ${unidad}`;
 const stockBajo = insumo => insumo.existencia <= insumo.minimo;
+const tienePresentacion = insumo => Boolean(insumo?.presentacion && insumo.contenido > 0);
+const enPresentaciones = (cantidad, insumo) => `${numeroEntero.format(Math.round(cantidad / insumo.contenido * 10) / 10)} × ${insumo.presentacion}`;
 
 function renderizarInventario() {
   const filtro = normalizar(id('buscar-insumo').value.trim());
@@ -962,7 +911,9 @@ function renderizarInventario() {
       editar.setAttribute('aria-label', `Ajustar stock de ${insumo.nombre}`);
       accion.append(editar);
     }
-    fila.append(nombre, elemento('td', medida(insumo.existencia, insumo.unidad)), elemento('td', medida(insumo.minimo, insumo.unidad)), estado, accion);
+    const existencia = elemento('td', medida(insumo.existencia, insumo.unidad));
+    if (tienePresentacion(insumo)) existencia.append(elemento('small', ` ≈ ${enPresentaciones(insumo.existencia, insumo)}`, 'muted'));
+    fila.append(nombre, existencia, elemento('td', medida(insumo.minimo, insumo.unidad)), estado, accion);
     return fila;
   });
   id('tabla-insumos').replaceChildren(...(filas.length ? filas : [filaMensaje(5, 'No hay insumos con esos filtros.')]));
@@ -1004,10 +955,23 @@ function actualizarCamposStock() {
   id('insumo-cantidad-label').hidden = !usarCantidad;
   campos.cantidad.disabled = !usarCantidad;
   campos.cantidad.required = usarCantidad;
-  campos.cantidad.min = operacion === 'ajuste' ? 0 : 0.001;
+  const enteros = insumoEditado?.unidad === 'u' && !campos.en_presentaciones.checked;
+  campos.cantidad.min = operacion === 'ajuste' ? 0 : enteros ? 1 : 0.001;
+  campos.cantidad.step = enteros ? 1 : 0.001;
+  campos.minimo.step = (insumoEditado?.unidad ?? campos.unidad.value) === 'u' ? 1 : 0.001;
+  campos.existencia.step = campos.unidad.value === 'u' ? 1 : 0.001;
+  const conPresentacion = usarCantidad && tienePresentacion(insumoEditado);
+  id('insumo-presentacion-campo').hidden = !conPresentacion;
+  if (!conPresentacion) campos.en_presentaciones.checked = false;
   if (insumoEditado) {
     const etiqueta = { entrada: 'Cantidad a agregar', ajuste: 'Cantidad contada', merma: 'Cantidad a descontar' }[operacion] || '';
-    id('insumo-cantidad-texto').textContent = `${etiqueta} (${insumoEditado.unidad})`;
+    const enPaquetes = campos.en_presentaciones.checked;
+    id('insumo-cantidad-texto').textContent = `${etiqueta} (${enPaquetes ? insumoEditado.presentacion : insumoEditado.unidad})`;
+    if (conPresentacion) {
+      id('insumo-presentacion-texto').textContent = `Contar en ${insumoEditado.presentacion} (1 = ${medida(insumoEditado.contenido, insumoEditado.unidad)})`;
+    }
+    const cantidad = campos.cantidad.valueAsNumber;
+    id('insumo-equivalencia').textContent = enPaquetes && cantidad > 0 ? `Equivale a ${medida(cantidad * insumoEditado.contenido, insumoEditado.unidad)}.` : '';
   }
 }
 
@@ -1032,6 +996,9 @@ id('nuevo-insumo').addEventListener('click', () => abrirInsumo(null));
 id('buscar-insumo').addEventListener('input', renderizarInventario);
 id('filtrar-bajo').addEventListener('change', renderizarInventario);
 insumoForm.elements.operacion.addEventListener('change', actualizarCamposStock);
+insumoForm.elements.en_presentaciones.addEventListener('change', actualizarCamposStock);
+insumoForm.elements.unidad.addEventListener('change', actualizarCamposStock);
+insumoForm.elements.cantidad.addEventListener('input', actualizarCamposStock);
 for (const clave of ['cerrar-insumo', 'cancelar-insumo']) id(clave).addEventListener('click', () => insumoModal.close());
 insumoForm.addEventListener('submit', async evento => {
   evento.preventDefault();
@@ -1040,7 +1007,8 @@ insumoForm.addEventListener('submit', async evento => {
   const existente = insumoEditado;
   const minimo = campos.minimo.valueAsNumber;
   const datos = existente
-    ? { operacion: campos.operacion.value, cantidad: campos.cantidad.disabled ? null : campos.cantidad.valueAsNumber, minimo }
+    ? { operacion: campos.operacion.value, cantidad: campos.cantidad.disabled ? null : campos.cantidad.valueAsNumber, minimo,
+        en_presentaciones: campos.en_presentaciones.checked }
     : { nombre: campos.nombre.value, unidad: campos.unidad.value, existencia: campos.existencia.valueAsNumber, minimo };
   guardar.disabled = true;
   try {
@@ -1101,6 +1069,11 @@ async function cargarHistorial(pagina = 1) {
 }
 
 filtros.addEventListener('submit', evento => { evento.preventDefault(); cargarHistorial(); });
+let esperaHistorial = 0;
+filtros.addEventListener('input', () => {
+  clearTimeout(esperaHistorial);
+  esperaHistorial = setTimeout(() => cargarHistorial(), 300);
+});
 filtros.addEventListener('reset', () => setTimeout(cargarHistorial, 0));
 id('anterior').addEventListener('click', () => cargarHistorial(paginaActual - 1));
 id('siguiente').addEventListener('click', () => cargarHistorial(paginaActual + 1));
@@ -1114,7 +1087,7 @@ formularioAjustes.addEventListener('submit', async evento => {
   try {
     Object.assign(config, await solicitar(app.dataset.ajustes, {
       negocio: campos.negocio.value, terminal: campos.terminal.value, pago_predeterminado: campos.pago_predeterminado.value,
-      descuento_maximo: campos.descuento_maximo.valueAsNumber,
+      descuento_maximo: campos.descuento_maximo.valueAsNumber, exigir_receta: campos.exigir_receta.checked,
       aviso_privacidad: campos.aviso_privacidad.value,
     }));
     campos.negocio.value = config.negocio;
@@ -1126,6 +1099,7 @@ formularioAjustes.addEventListener('submit', async evento => {
     if (!pedido.size && !intento) limpiarPedido();
     guardarPedido();
     renderizarPago();
+    refrescarCatalogo().catch(() => {});
     aviso(id('ajustes-estado'), 'Ajustes guardados.');
   } catch (fallo) {
     aviso(id('ajustes-estado'), [400, 403].includes(fallo.status) ? fallo.message : 'No se pudieron guardar los ajustes. Intenta de nuevo.', 'error');
@@ -1159,7 +1133,6 @@ window.addEventListener('hashchange', () => {
 });
 id('fecha-actual').textContent = new Intl.DateTimeFormat('es-EC', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'America/Guayaquil' }).format(new Date());
 restaurarPedido();
-retomarBorrador();
 if (intento) aviso(id('estado'), 'Hay un cobro pendiente de confirmar. Reintenta el mismo cobro.', 'error');
 renderizarCategorias();
 renderizarCatalogo();

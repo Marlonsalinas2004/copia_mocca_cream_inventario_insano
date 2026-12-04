@@ -10,7 +10,6 @@ urlpatterns = [
     path('sesion/', acceso.pulso_sesion, name='pulso_sesion'),
     path('', views.caja, name='caja'),
     path('cobrar/', views.cobrar, name='cobrar'),
-    path('borradores/', views.guardar_borrador, name='guardar_borrador'),
     path('clientes/buscar/', views.buscar_cliente, name='buscar_cliente'),
     path('productos/', views.productos, name='productos'),
     path('productos/<int:pk>/', views.editar_producto, name='editar_producto'),

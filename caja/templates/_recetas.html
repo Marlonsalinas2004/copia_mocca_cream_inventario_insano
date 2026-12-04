@@ -1,0 +1,90 @@
+{% load caja_dinero %}
+<nav class="gestion-tabs" aria-label="Recetas y medidas">
+  <a class="chip" href="?seccion=recetas" {% if recetas.vista != 'tamanos' %}aria-current="page"{% endif %}>Recetas por producto</a>
+  <a class="chip" href="?seccion=recetas&amp;vista=tamanos" {% if recetas.vista == 'tamanos' %}aria-current="page"{% endif %}>Tamaños y empaques</a>
+  <a class="chip" href="?seccion=catalogos&amp;recurso=insumos">Insumos y presentaciones</a>
+</nav>
+
+{% if recetas.vista == 'listado' %}
+<section class="surface gestion-box">
+  <div class="section-head"><div><h2>Recetas por producto</h2>
+    <p>{{ recetas.resumen.confirmados }} de {{ recetas.resumen.total }} productos tienen todas sus medidas confirmadas. Las cantidades <strong>estimadas</strong> se cargaron como punto de partida: mídelas en el local y corrígelas.</p></div></div>
+  <nav class="gestion-tabs" aria-label="Filtrar recetas">
+    <a class="chip" href="?seccion=recetas" {% if not recetas.filtro %}aria-current="page"{% endif %}>Todos</a>
+    <a class="chip" href="?seccion=recetas&amp;filtro=estimadas" {% if recetas.filtro == 'estimadas' %}aria-current="page"{% endif %}>Medidas estimadas</a>
+    <a class="chip" href="?seccion=recetas&amp;filtro=sin_receta" {% if recetas.filtro == 'sin_receta' %}aria-current="page"{% endif %}>Sin receta</a>
+  </nav>
+  {% include '_buscador.html' with busqueda=recetas.busqueda total=recetas.filas|length etiqueta='Buscar producto o categoría' %}
+  <div data-resultados><div class="table-wrap"><table><thead><tr><th scope="col">Producto</th><th scope="col">Categoría</th><th scope="col">Tamaños: ingredientes · porciones con el stock actual</th><th scope="col"><span class="sr-only">Acciones</span></th></tr></thead><tbody>
+    {% for fila in recetas.filas %}<tr>
+      <th scope="row">{{ fila.producto.nombre }}{% if not fila.producto.activo %} <span class="pill">Inactivo</span>{% endif %}</th>
+      <td>{{ fila.producto.familia|default:fila.producto.categoria }}</td>
+      <td><ul class="lista-tamanos">{% for v in fila.variantes %}<li><strong>{{ v.variante.nombre }}</strong> · {% if v.ingredientes %}{{ v.ingredientes }} insumo{{ v.ingredientes|pluralize }} · {{ v.porciones }} porci{{ v.porciones|pluralize:'ón,ones' }} {% if v.variante.receta_confirmada %}<span class="pill available">Confirmada</span>{% else %}<span class="pill">Estimada</span>{% endif %}{% else %}<span class="pill low">Sin receta</span>{% endif %}</li>{% endfor %}</ul></td>
+      <td><a class="secondary" href="?seccion=recetas&amp;producto={{ fila.producto.pk }}">Editar receta</a></td>
+    </tr>{% empty %}<tr><td class="table-empty" colspan="4">No hay productos con ese filtro.</td></tr>{% endfor %}
+  </tbody></table></div></div>
+</section>
+
+{% elif recetas.vista == 'producto' %}
+<section class="surface gestion-box">
+  <div class="section-head"><div><h2>{{ recetas.producto.nombre }}</h2><p>Indica lo que consume <strong>una</strong> porción de cada tamaño. El vaso, la tapa y demás empaque se descuentan según el tamaño elegido.</p></div><a class="secondary" href="?seccion=recetas">Volver al listado</a></div>
+  {% if recetas.error %}<p class="notice error" role="alert">{{ recetas.error }}</p>{% endif %}
+  <form method="post" class="receta-form">{% csrf_token %}<input type="hidden" name="accion" value="receta">
+    {% for bloque in recetas.bloques %}
+    <fieldset class="receta-tamano"><legend>{{ bloque.variante.nombre }} · {{ bloque.variante.precio_centavos|usd }}</legend>
+      <div class="receta-opciones">
+        <label>{{ bloque.form.tamano.label }}{{ bloque.form.tamano }}</label>
+        <label class="checkbox">{{ bloque.form.confirmada }} {{ bloque.form.confirmada.label }}</label>
+      </div>
+      {% if bloque.empaque %}<p class="muted">Empaque de este tamaño: {% for e in bloque.empaque %}{{ e.cantidad|floatformat:'-3' }} {{ e.insumo.unidad }} de {{ e.insumo.nombre }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+      {{ bloque.filas.management_form }}{% for error in bloque.filas.non_form_errors %}<p class="campo-error">{{ error }}</p>{% endfor %}
+      <table class="receta-filas"><thead><tr><th scope="col">Insumo</th><th scope="col">Cantidad por porción</th></tr></thead><tbody>
+        {% for fila in bloque.filas %}<tr><td>{{ fila.insumo }}{% for error in fila.non_field_errors %}<span class="campo-error">{{ error }}</span>{% endfor %}</td><td>{{ fila.cantidad }}{% for error in fila.cantidad.errors %}<span class="campo-error">{{ error }}</span>{% endfor %}</td></tr>{% endfor %}
+      </tbody></table>
+      <p class="muted">Para quitar un insumo, deja su fila vacía. Al guardar aparecen filas nuevas para seguir agregando.</p>
+    </fieldset>
+    {% endfor %}
+    {% if recetas.opciones %}
+    <fieldset class="receta-tamano"><legend>Sabores y extras</legend>
+      <p class="muted">Lo que consume cada sabor o extra cuando el cliente lo elige, además de la receta del tamaño.</p>
+      <table class="receta-filas"><thead><tr><th scope="col">Opción</th><th scope="col">Insumo</th><th scope="col">Cantidad</th></tr></thead><tbody>
+        {% for fila in recetas.opciones %}<tr><th scope="row">{{ fila.opcion.nombre }} <small class="muted">{{ fila.grupo.nombre }}</small></th><td>{{ fila.form.insumo }}</td><td>{{ fila.form.cantidad }}{% for error in fila.form.cantidad.errors %}<span class="campo-error">{{ error }}</span>{% endfor %}</td></tr>{% endfor %}
+      </tbody></table>
+    </fieldset>
+    {% endif %}
+    <div class="form-actions"><button class="primary" type="submit">Guardar receta</button></div>
+  </form>
+</section>
+{% if recetas.con_vaso|length > 1 %}
+<section class="surface gestion-box"><h2>Calcular los demás tamaños</h2>
+  <p class="muted">Mide bien un tamaño y calcula los otros en proporción a la capacidad de su vaso. Las cantidades en unidades (sobres, galletas, sorbetes) no se escalan. Los tamaños calculados quedan como <strong>estimados</strong> y reemplazan su receta actual.</p>
+  <form method="post" class="auditoria-filtros">{% csrf_token %}<input type="hidden" name="accion" value="escalar">
+    <label>Tamaño base<select name="origen">{% for v in recetas.con_vaso %}<option value="{{ v.pk }}">{{ v.nombre }} · {{ v.tamano.capacidad_ml|floatformat:'-1' }} ml</option>{% endfor %}</select></label>
+    <button class="secondary" type="submit">Calcular los demás tamaños</button>
+  </form>
+</section>
+{% endif %}
+
+{% else %}
+<section class="surface gestion-box">
+  <div class="section-head"><div><h2>Tamaños y empaques</h2><p>La capacidad de cada vaso sirve para calcular recetas en proporción. El empaque se descuenta en cada venta de ese tamaño.</p></div><a class="secondary" href="?seccion=recetas&amp;vista=tamanos&amp;nuevo=1">Nuevo tamaño</a></div>
+  <div class="table-wrap"><table><thead><tr><th scope="col">Línea</th><th scope="col">Tamaño</th><th scope="col">Capacidad</th><th scope="col">Empaque por porción</th><th scope="col">Productos</th><th scope="col">Medida</th><th scope="col"><span class="sr-only">Acciones</span></th></tr></thead><tbody>
+    {% for t in recetas.tamanos %}<tr><td>{{ t.get_linea_display }}</td><th scope="row">{{ t.nombre }}</th><td>{{ t.capacidad_ml|floatformat:'-1' }} ml{% if t.onzas %} · {{ t.onzas|floatformat:'-1' }} oz{% endif %}</td>
+      <td>{% for e in t.empaques.all %}{{ e.cantidad|floatformat:'-3' }} × {{ e.insumo.nombre }}{% if not forloop.last %}<br>{% endif %}{% empty %}—{% endfor %}</td><td>{{ t.variantes.all|length }}</td>
+      <td>{% if t.medida_confirmada %}<span class="pill available">Confirmada</span>{% else %}<span class="pill">Estimada</span>{% endif %}</td>
+      <td><a class="secondary" href="?seccion=recetas&amp;vista=tamanos&amp;tamano={{ t.pk }}">Editar</a></td></tr>
+    {% empty %}<tr><td class="table-empty" colspan="7">Aún no hay tamaños.</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% if recetas.tamano or recetas.nuevo or recetas.form.errors %}
+<section class="surface gestion-box"><h2>{% if recetas.tamano %}Editar {{ recetas.tamano.nombre }}{% else %}Nuevo tamaño{% endif %}</h2>
+  <form method="post" class="gestion-form">{% csrf_token %}<input type="hidden" name="accion" value="tamano">{{ recetas.form.as_div }}
+    <div class="form-span"><h3>Empaque que se descuenta por cada porción</h3><p class="muted">Solo aparecen insumos de tipo «Empaque o desechable». Para agregar uno nuevo, créalo en Fichas de insumos con ese tipo.</p>{{ recetas.empaque.management_form }}{% for error in recetas.empaque.non_form_errors %}<p class="campo-error">{{ error }}</p>{% endfor %}
+      <table class="receta-filas"><thead><tr><th scope="col">Insumo</th><th scope="col">Cantidad</th></tr></thead><tbody>
+        {% for fila in recetas.empaque %}<tr><td>{{ fila.insumo }}{% for error in fila.non_field_errors %}<span class="campo-error">{{ error }}</span>{% endfor %}</td><td>{{ fila.cantidad }}{% for error in fila.cantidad.errors %}<span class="campo-error">{{ error }}</span>{% endfor %}</td></tr>{% endfor %}
+      </tbody></table></div>
+    <div><button class="primary" type="submit">Guardar tamaño</button></div>
+  </form>
+</section>
+{% endif %}
+{% endif %}

@@ -20,7 +20,8 @@ SESSION_COOKIE_SAMESITE = 'Lax'
 # Minutos sin actividad antes de cerrar la sesión del operador. 0 (predeterminado) = sin límite por inactividad.
 HELADERIA_INACTIVIDAD_MINUTOS = int(os.environ.get('HELADERIA_INACTIVIDAD_MINUTOS', '0'))
 TEMPLATES = [{'BACKEND': 'django.template.backends.django.DjangoTemplates', 'APP_DIRS': True,
-              'OPTIONS': {'context_processors': ['caja.permisos.contexto_plantillas']}}]
+              'OPTIONS': {'context_processors': ['django.template.context_processors.request',
+                                                  'caja.permisos.contexto_plantillas']}}]
 DATABASES = {'default': {
     'ENGINE': 'django.db.backends.sqlite3',
     'NAME': os.environ.get('HELADERIA_DB', BASE_DIR / 'moccacream.sqlite3'),

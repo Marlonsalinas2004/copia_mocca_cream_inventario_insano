@@ -46,3 +46,26 @@
 }
 
 .config-form textarea { width: 100%; min-height: 96px; padding: 8px 10px; border: 1px solid var(--field-line); border-radius: 9px; background: var(--white); font: inherit; resize: vertical; }
+
+/* Recetas, tamaños y conteo */
+.lista-tamanos { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: .9rem; }
+.receta-form { display: grid; gap: 14px; }
+.receta-tamano { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
+.receta-tamano legend { padding: 0 6px; font-weight: 750; }
+.receta-opciones { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 18px; }
+.receta-opciones label { display: grid; gap: 4px; font-size: .9rem; font-weight: 650; }
+.receta-opciones label.checkbox { display: flex; align-items: center; gap: 7px; }
+.receta-filas { width: 100%; border-collapse: collapse; }
+.receta-filas th, .receta-filas td { padding: 4px 6px 4px 0; text-align: left; vertical-align: top; }
+.receta-filas select, .receta-filas input, .conteo-form input { width: 100%; min-height: 39px; padding: 6px 9px; border: 1px solid var(--field-line); border-radius: 9px; background: var(--white); }
+.conteo-form { display: grid; gap: 12px; }
+.conteo-form td small, .receta-filas small { display: block; }
+.conteo-form td input { max-width: 120px; }
+
+/* Buscadores de Gestión */
+.buscador { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 4px 10px; }
+.buscador label { flex: 1 1 240px; max-width: 420px; }
+.buscador input[type=search] { width: 100%; min-height: 41px; padding: 7px 10px; border: 1px solid var(--field-line); border-radius: 9px; background: var(--white); }
+.buscador-estado { display: inline-flex; align-items: center; gap: 8px; }
+form.en-vivo button[type=submit] { display: none; }
+[data-resultados][aria-busy=true] { opacity: .6; transition: opacity .15s; }

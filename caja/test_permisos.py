@@ -9,7 +9,8 @@ from django.urls import URLPattern, reverse
 
 from . import urls
 from .apoyo_pruebas import CLAVE, PIN, ingresar, preparar_caja_prueba, preparar_operador
-from .models import Cliente, ComprobanteElectronico, Insumo, Operador, Producto, Proveedor, RegistroAuditoria, SesionCaja, Venta
+from .models import (Cliente, ComprobanteElectronico, Insumo, MovimientoInventario, Operador, Producto, Proveedor, RegistroAuditoria,
+                     SesionCaja, StockLocal, Variante, Venta)
 from .permisos import PERMISOS, PERMISOS_POR_ROL
 
 R = Operador.Rol
@@ -32,9 +33,12 @@ class SinSesionTest(TestCase):
         self.assertEqual(list(Operador.objects.values_list('usuario', flat=True)), ['admin'])
         self.assertEqual(Producto.objects.count(), 50)
         self.assertEqual(Producto.objects.filter(codigo__startswith='MC-').count(), 50)
-        for modelo in (Cliente, Insumo, Proveedor, SesionCaja, Venta):
+        for modelo in (Cliente, Proveedor, SesionCaja, Venta, StockLocal, MovimientoInventario):
             with self.subTest(modelo=modelo.__name__):
                 self.assertFalse(modelo.objects.exists())
+        # Las recetas e insumos estimados vienen cargados, pero sin stock y sin confirmar.
+        self.assertTrue(Insumo.objects.exists())
+        self.assertFalse(Variante.objects.filter(receta_confirmada=True).exists())
 
     def test_todas_las_rutas_exigen_sesion(self):
         libres = {'ingresar'}
@@ -162,7 +166,6 @@ class MatrizPermisosTest(TestCase):
         '/gestion/?seccion=organizacion': (200, 403, 403, 403),
         '/gestion/?seccion=catalogos': (200, 403, 403, 403),
         '/gestion/?seccion=compras': (200, 200, 403, 200),
-        '/gestion/?seccion=pedidos': (200, 200, 200, 403),
         '/gestion/?seccion=documentos': (200, 200, 200, 403),
         '/gestion/?seccion=clientes': (200, 200, 403, 403),
         '/gestion/?seccion=auditoria': (200, 403, 403, 403),
@@ -194,7 +197,6 @@ class MatrizPermisosTest(TestCase):
         casos = [
             ('/productos/', producto, {'admin'}),
             ('/ajustes/', ajustes, {'admin'}),
-            ('/borradores/', {'pedido': {'1': 1}}, {'admin', 'supervisor', 'cajero'}),
             ('/inventario/', {'nombre': 'Canela', 'unidad': 'g', 'existencia': 10, 'minimo': 1}, {'admin', 'supervisor', 'bodega'}),
         ]
         for ruta, datos, permitidos in casos:
@@ -296,7 +298,7 @@ class AlcanceYAutorizacionTest(TestCase):
 
     def test_merma_de_bodega_requiere_autorizacion(self):
         bodega = cliente_de('bodega', R.BODEGA)
-        insumo = Insumo.objects.filter(empresa_id=1, activo=True).first()
+        insumo = Insumo.objects.get(nombre='Insumo de prueba')
         ruta = reverse('actualizar_insumo', args=[insumo.pk])
         merma = {'operacion': 'merma', 'cantidad': 1, 'minimo': 0}
         respuesta = bodega.post(ruta, json.dumps(merma), content_type='application/json', **JSON)

@@ -51,6 +51,12 @@ class Producto(models.Model):
         return self.nombre
 
 
+class TipoInsumo(models.TextChoices):
+    INGREDIENTE = 'Ingrediente', 'Ingrediente'
+    EMPAQUE = 'Empaque', 'Empaque o desechable'
+    PORCION = 'Porción preparada', 'Porción preparada (postres y similares)'
+
+
 class Insumo(models.Model):
     empresa = models.ForeignKey('Empresa', null=True, on_delete=models.PROTECT)
     nombre = models.CharField(max_length=80)
@@ -59,8 +65,12 @@ class Insumo(models.Model):
     existencia = models.DecimalField(max_digits=12, decimal_places=3, default=0)
     minimo = models.DecimalField(max_digits=12, decimal_places=3, default=0)
     costo_unitario = models.DecimalField(max_digits=12, decimal_places=4, default=0)
-    tipo = models.CharField(max_length=40, default='Ingrediente')
+    tipo = models.CharField(max_length=40, choices=TipoInsumo.choices, default=TipoInsumo.INGREDIENTE)
     activo = models.BooleanField(default=True)
+    # Cómo se compra o se produce: «Galón» con 3785 ml, «Funda 1 kg» con 1000 g, «Torta entera» con 12 porciones.
+    presentacion = models.CharField(max_length=40, blank=True, verbose_name='presentación de compra')
+    contenido_presentacion = models.DecimalField(max_digits=12, decimal_places=3, default=0,
+                                                 verbose_name='cantidad por presentación')
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['empresa', 'nombre'], name='nombre_insumo_empresa')]
@@ -178,6 +188,7 @@ class Configuracion(models.Model):
     terminal = models.CharField(max_length=40, default='Caja principal')
     pago_predeterminado = models.CharField(max_length=16, default=MetodoPago.EFECTIVO)
     impresion_automatica = models.BooleanField(default=False)
+    exigir_receta = models.BooleanField(default=True, verbose_name='vender solo productos con receta e inventario')
     aviso_privacidad = models.TextField(max_length=600, default=AVISO_PRIVACIDAD, blank=True,
                                         verbose_name='aviso de privacidad del comprobante')
     descuento_maximo = models.PositiveSmallIntegerField(
@@ -292,8 +303,43 @@ class UnidadMedida(models.Model):
         return f'{self.nombre} ({self.abreviatura})'
 
 
+class Tamano(models.Model):
+    """Tamaño de vaso o envase. Su capacidad y su empaque son editables y se aplican a todas las bebidas de ese tamaño."""
+    class Linea(models.TextChoices):
+        CALIENTE = 'caliente', 'Bebidas calientes'
+        FRIA = 'fria', 'Bebidas frías y nevados'
+
+    empresa = models.ForeignKey(Empresa, on_delete=models.PROTECT)
+    linea = models.CharField(max_length=10, choices=Linea.choices)
+    nombre = models.CharField(max_length=30)
+    capacidad_ml = models.DecimalField(max_digits=8, decimal_places=1, verbose_name='capacidad (ml)')
+    onzas = models.DecimalField(max_digits=5, decimal_places=1, default=0, verbose_name='capacidad (oz)')
+    orden = models.PositiveSmallIntegerField(default=0)
+    medida_confirmada = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ['linea', 'orden', 'pk']
+        constraints = [models.UniqueConstraint(fields=['empresa', 'linea', 'nombre'], name='tamano_por_linea')]
+
+    def __str__(self):
+        tipo = 'caliente' if self.linea == self.Linea.CALIENTE else 'frío'
+        return f'{self.nombre} {tipo} · {self.capacidad_ml:g} ml'
+
+
+class EmpaqueTamano(models.Model):
+    tamano = models.ForeignKey(Tamano, related_name='empaques', on_delete=models.CASCADE)
+    insumo = models.ForeignKey(Insumo, on_delete=models.PROTECT)
+    cantidad = models.DecimalField(max_digits=12, decimal_places=3)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['tamano', 'insumo'], name='insumo_por_tamano')]
+
+
 class Variante(models.Model):
     producto = models.ForeignKey(Producto, related_name='variantes', on_delete=models.PROTECT)
+    tamano = models.ForeignKey(Tamano, null=True, blank=True, related_name='variantes', on_delete=models.PROTECT)
+    # Falso mientras las cantidades de la receta sean estimadas; se marca al medirlas en el local.
+    receta_confirmada = models.BooleanField(default=False)
     nombre = models.CharField(max_length=60)
     precio_centavos = models.PositiveIntegerField()
     porcion_base = models.DecimalField(max_digits=12, decimal_places=3, default=0)

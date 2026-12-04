@@ -46,6 +46,18 @@ Cada venta confirmada descuenta los ingredientes de las recetas, incluidos los t
 
 **Imprimir copia** registra el intento y abre el diálogo de impresión del navegador con un formato apto para papel térmico de 80 mm.
 
+## Inventario, recetas y medidas
+
+La caja **solo vende lo que tiene receta y stock suficiente**. Cada venta descuenta los ingredientes del tamaño elegido, los sabores o extras y el empaque del tamaño (vaso, tapa). Si falta algo, el cobro se rechaza e indica qué insumo reponer. La regla se puede desactivar en **Ajustes**, aunque no se recomienda.
+
+- **Gestión → Recetas y medidas → Recetas por producto.** Para cada tamaño: el vaso que usa, los insumos por porción y la marca **Medidas confirmadas**. También lo que consume cada sabor o extra. **Calcular los demás tamaños** copia la receta de un tamaño medido a los otros en proporción a la capacidad del vaso.
+- **Gestión → Recetas y medidas → Tamaños y empaques.** Capacidad en ml y oz de cada vaso (bebidas calientes y frías por separado) y el empaque que se descuenta en cada venta.
+- **Gestión → Catálogos → Fichas de insumos.** Unidad, tipo, stock mínimo y **presentación de compra** (por ejemplo, «Galón» con 3785 ml o «Torta entera» con 12 porciones).
+- **Gestión → Conteo de inventario.** Registra lo contado físicamente, por presentación más lo suelto. El primer conteo de un insumo es su stock inicial; los siguientes son ajustes y requieren autorización de Supervisión.
+- En **Inventario**, las reposiciones y mermas se pueden registrar en presentaciones.
+
+La migración carga **medidas estimadas** para todo el menú, marcadas como «Estimada». Mídelas en el local, corrígelas y marca cada tamaño como confirmado. El inventario empieza en cero: registra el primer conteo antes de vender.
+
 ## Acceso y permisos
 
 Cada persona ingresa con su usuario y su clave o PIN. **Cambiar operador** deja el punto de emisión elegido para que la siguiente persona entre con su PIN. La sesión no se cierra por inactividad; si quieres un límite, define los minutos en la variable `HELADERIA_INACTIVIDAD_MINUTOS`. Tras 5 intentos fallidos, el usuario queda bloqueado 5 minutos.
@@ -54,7 +66,7 @@ Cada persona ingresa con su usuario y su clave o PIN. **Cambiar operador** deja 
 | --- | --- |
 | Administración | Todo, incluidos productos y precios, ajustes, organización, catálogos, costos de compra y la bitácora de auditoría. |
 | Supervisión | Vender, consultar las ventas de todo el local, reportes, turnos y cierres, comprobantes y anulaciones, inventario y compras. Autoriza las acciones sensibles de Caja y Bodega. |
-| Caja | Vender, guardar borradores, ver las ventas y comprobantes de su punto de emisión, abrir y cerrar turnos y gestionar la preparación de pedidos. |
+| Caja | Vender, ver las ventas y comprobantes de su punto de emisión y abrir y cerrar turnos. |
 | Bodega | Consultar el inventario, crear insumos, registrar reposiciones, compras y proveedores. No ve ventas ni costos de compra. |
 
 Algunas acciones requieren que otra persona con permiso, normalmente de Supervisión, escriba en ese momento su usuario y su clave o PIN:
@@ -86,7 +98,6 @@ Los comprobantes con datos del cliente imprimen el **aviso de privacidad** confi
 | Catálogos | Productos, categorías, tarifas de IVA, unidades, insumos, variantes, recetas y grupos de opciones. |
 | Compras | Proveedores, factura de compra y líneas de insumo con cantidades y costo unitario. La compra actualiza el saldo del local y registra el movimiento. |
 | Finanzas | Turnos y cierre diario por punto de emisión. Reportes de ventas por local para el día, la semana de lunes a domingo, el mes o el año. Los cobros se agrupan por fecha de venta y las devoluciones por fecha de anulación, en la hora de Ecuador continental. |
-| Preparación | Borradores de pedido y estados de preparación. **Guardar borrador** permite retomar la orden desde esta sección sin consumir stock hasta que se confirme el cobro. |
 | Comprobantes | Registros internos de ventas y anulaciones con impresión y exportación XML. La anulación revierte el importe y permite reponer los ingredientes descontados. |
 
 `moccacream.sqlite3` es la base local de operación en Windows. `db.sqlite3` conserva la base de la versión anterior. Para usar otra base, indica su ruta en `HELADERIA_DB` antes de ejecutar la migración y arrancar el servidor.

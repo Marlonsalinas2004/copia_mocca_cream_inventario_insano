@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django import forms
 from django.db import transaction
 from django.http import JsonResponse
@@ -14,6 +16,16 @@ from .permisos import Autorizacion, AutorizacionInvalida, SinPermiso, auditar, r
 
 
 MAX_EXISTENCIA = 100_000_000
+UNIDAD_ENTERA = 'u'
+
+
+def fraccion_invalida(unidad, *cantidades):
+    """Los insumos que se cuentan en unidades (vasos, tapas, porciones) no admiten decimales."""
+    return unidad == UNIDAD_ENTERA and any(c is not None and c != c.to_integral_value() for c in cantidades)
+
+
+def mensaje_unidades(nombre):
+    return f'{nombre} se cuenta en unidades: escribe números enteros, sin decimales.'
 
 
 class FormularioInsumo(forms.Form):
@@ -30,6 +42,8 @@ class FormularioMovimiento(forms.Form):
     ])
     cantidad = forms.DecimalField(min_value=0, max_value=MAX_EXISTENCIA, max_digits=12, decimal_places=3, required=False)
     minimo = forms.DecimalField(min_value=0, max_value=MAX_EXISTENCIA, max_digits=12, decimal_places=3)
+    # La cantidad viene en presentaciones (galones, fundas, tortas) y se convierte a la unidad base del insumo.
+    en_presentaciones = forms.BooleanField(required=False)
 
     def clean(self):
         datos = super().clean()
@@ -43,7 +57,8 @@ class FormularioMovimiento(forms.Form):
 
 
 def datos_insumo(insumo, saldo=0):
-    return {'id': insumo.pk, 'nombre': insumo.nombre, 'unidad': insumo.unidad,
+    return {'id': insumo.pk, 'nombre': insumo.nombre, 'unidad': insumo.unidad, 'tipo': insumo.tipo,
+            'presentacion': insumo.presentacion, 'contenido': float(insumo.contenido_presentacion),
             'existencia': float(saldo), 'minimo': float(insumo.minimo),
             'url': reverse('actualizar_insumo', args=[insumo.pk])}
 
@@ -113,6 +128,8 @@ def crear_insumo(request, ctx):
     if Insumo.objects.filter(empresa=ctx.empresa, nombre__iexact=datos['nombre']).exists():
         return error('Ya existe un insumo con ese nombre.')
     medida = datos['unidad']
+    if fraccion_invalida(medida.abreviatura, datos['existencia'], datos['minimo']):
+        return error(mensaje_unidades(datos['nombre']))
     insumo = Insumo.objects.create(empresa=ctx.empresa, nombre=datos['nombre'], medida=medida,
                                    unidad=medida.abreviatura, minimo=datos['minimo'])
     saldo = mover_stock(ctx, insumo, datos['existencia'], TipoMovimiento.APERTURA)
@@ -144,6 +161,12 @@ def registrar_movimiento(ctx, insumo, formulario, autorizante):
         return error('Ingresa cantidades válidas para el movimiento y el mínimo.')
     datos = formulario.cleaned_data
     operacion = datos['operacion']
+    if datos['en_presentaciones'] and datos['cantidad'] is not None:
+        if not insumo.presentacion or insumo.contenido_presentacion <= 0:
+            return error(f'{insumo.nombre} no tiene una presentación de compra configurada.')
+        datos['cantidad'] = (datos['cantidad'] * insumo.contenido_presentacion).quantize(Decimal('0.001'))
+    if fraccion_invalida(insumo.unidad, datos['cantidad'], datos['minimo']):
+        return error(mensaje_unidades(insumo.nombre))
     anterior = saldos_local(ctx.local, [pk]).get(pk, 0)
     diferencias = {TipoMovimiento.ENTRADA: lambda: datos['cantidad'], TipoMovimiento.MERMA: lambda: -datos['cantidad'],
                    TipoMovimiento.AJUSTE: lambda: datos['cantidad'] - anterior}

@@ -1,7 +1,7 @@
 """Utilidades compartidas por las pruebas: crear operadores con clave e iniciar sesión."""
 from django.contrib.auth.hashers import make_password
 
-from .models import Categoria, Insumo, Operador, Producto, PuntoEmision, SesionCaja, StockLocal, Variante
+from .models import Categoria, Insumo, Operador, Producto, PuntoEmision, RecetaVariante, SesionCaja, StockLocal, Variante
 
 CLAVE = 'clave-de-prueba-9'
 PIN = '4826'
@@ -41,6 +41,8 @@ def preparar_caja_prueba():
     familia = Categoria.objects.create(empresa=empresa, nombre='Pruebas')
     producto = Producto.objects.create(pk=1, empresa=empresa, familia=familia, categoria=familia.nombre,
                                        nombre='Producto de prueba', precio_centavos=150)
-    Variante.objects.create(producto=producto, nombre='Porción', precio_centavos=150, principal=True)
+    variante = Variante.objects.create(producto=producto, nombre='Porción', precio_centavos=150, principal=True)
     insumo = Insumo.objects.create(empresa=empresa, nombre='Insumo de prueba', unidad='u')
     StockLocal.objects.create(insumo=insumo, local=punto.local, cantidad=100)
+    RecetaVariante.objects.create(variante=variante, insumo=insumo, cantidad=1)
+    return producto, insumo

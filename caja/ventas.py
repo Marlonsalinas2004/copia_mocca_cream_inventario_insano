@@ -49,8 +49,20 @@ def obtener_pedido(pedido):
 
 
 def receta_para(producto, variante):
+    """Ingredientes de la variante (o del producto si la variante no tiene receta) más el empaque de su tamaño."""
     particular = list(variante.receta.all()) if variante else []
-    return particular or list(producto.receta.all())
+    empaque = list(variante.tamano.empaques.all()) if variante and variante.tamano_id else []
+    return (particular or list(producto.receta.all())) + empaque
+
+
+def exige_receta():
+    """Por defecto solo se vende lo que tiene receta: así cada venta descuenta inventario y se valida el stock."""
+    return Configuracion.objects.filter(pk=1).values_list('exigir_receta', flat=True).first() is not False
+
+
+def nombre_linea(producto, variante):
+    multiples = sum(v.activo for v in producto.variantes.all()) > 1
+    return f'{producto.nombre} · {variante.nombre}' if multiples or not variante.principal else producto.nombre
 
 
 def consumir(receta, cantidad, insumos, consumo):
@@ -98,9 +110,10 @@ def seleccionar_extras(producto, variante, ids_opciones, ids_toppings):
 
 def preparar_lineas(ctx, pedido):
     productos = Producto.objects.filter(empresa=ctx.empresa, activo=True, familia__activo=True).select_related('tarifa').prefetch_related(
-        'receta__insumo', 'variantes__receta__insumo', 'grupos_asignados__grupo__opciones__producto_extra__receta__insumo',
-        'grupos_asignados__grupo__opciones__insumo',
+        'receta__insumo', 'variantes__receta__insumo', 'variantes__tamano__empaques__insumo',
+        'grupos_asignados__grupo__opciones__producto_extra__receta__insumo', 'grupos_asignados__grupo__opciones__insumo',
     ).in_bulk({clave[0] for clave in pedido})
+    exigir = exige_receta()
     insumos = {}
     lineas = []
     for (pk, variante_id, toppings, opciones), cantidad in pedido.items():
@@ -113,7 +126,11 @@ def preparar_lineas(ctx, pedido):
             raise ErrorOperacion(f'Selecciona una variante disponible de {producto.nombre}.')
         extras = seleccionar_extras(producto, variante, opciones, toppings)
         consumo = Counter()
-        consumir(receta_para(producto, variante), cantidad, insumos, consumo)
+        receta = receta_para(producto, variante)
+        if exigir and not receta:
+            raise ErrorOperacion(f'{nombre_linea(producto, variante)} no tiene receta registrada. '
+                                 'Configúrala en Gestión → Recetas y medidas para poder venderlo.')
+        consumir(receta, cantidad, insumos, consumo)
         extras_detalle = []
         for op, precio, uso in extras:
             receta = list(op.producto_extra.receta.all()) if op.producto_extra_id and op.grupo.tipo_consumo != 'reparto' else []
@@ -131,7 +148,8 @@ def preparar_lineas(ctx, pedido):
     saldos = saldos_local(ctx.local, completo)
     faltantes = [insumos[pk].nombre for pk, uso in completo.items() if not insumos[pk].activo or saldos.get(pk, 0) < uso]
     if faltantes:
-        raise ErrorOperacion(f'El pedido supera el stock de {", ".join(faltantes)} en este local.')
+        raise ErrorOperacion(f'No hay inventario suficiente de {", ".join(sorted(faltantes))} en este local. '
+                             'Registra la reposición en Inventario antes de vender.')
     return lineas, insumos
 
 

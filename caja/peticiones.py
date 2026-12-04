@@ -1,4 +1,5 @@
 import json
+import unicodedata
 
 from django.http import JsonResponse
 
@@ -8,6 +9,17 @@ def datos_json(request):
     if not isinstance(datos, dict):
         raise ValueError
     return datos
+
+
+def normalizar(texto):
+    """Minúsculas y sin tildes: «Café» y «cafe» coinciden al buscar."""
+    return ''.join(c for c in unicodedata.normalize('NFD', str(texto).casefold()) if unicodedata.category(c) != 'Mn')
+
+
+def coincide(texto, busqueda):
+    """Verdadero si el texto contiene todas las palabras buscadas."""
+    texto = normalizar(texto)
+    return all(termino in texto for termino in normalizar(busqueda).split())
 
 
 def error(mensaje, status=400):

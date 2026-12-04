@@ -1,0 +1,7 @@
+{# Buscador reutilizable: conserva los demás parámetros de la página (sección, recurso, filtros). #}
+<form method="get" class="buscador" role="search" data-en-vivo>
+  {% for clave, valor in request.GET.items %}{% if clave != 'q' and clave != 'pagina' and clave != 'mensaje' and clave != 'editar' %}<input type="hidden" name="{{ clave }}" value="{{ valor }}">{% endif %}{% endfor %}
+  <label><span class="sr-only">{{ etiqueta|default:'Buscar' }}</span><input type="search" name="q" value="{{ busqueda }}" maxlength="100" autocomplete="off" placeholder="{{ etiqueta|default:'Buscar' }}…"></label>
+  <button class="secondary" type="submit">Buscar</button>
+  <span class="buscador-estado" data-busqueda-estado>{% if busqueda %}<a class="secondary" href="{% querystring q=None pagina=None mensaje=None %}">Limpiar</a><span class="muted" role="status">{{ total }} resultado{{ total|pluralize }}</span>{% endif %}</span>
+</form>
