@@ -51,6 +51,11 @@ class Producto(models.Model):
         return self.nombre
 
 
+class FotoProducto(models.Model):
+    producto = models.OneToOneField(Producto, primary_key=True, on_delete=models.CASCADE, related_name='foto')
+    contenido = models.BinaryField()
+
+
 class TipoInsumo(models.TextChoices):
     INGREDIENTE = 'Ingrediente', 'Ingrediente'
     EMPAQUE = 'Empaque', 'Empaque o desechable'
@@ -193,7 +198,7 @@ class Configuracion(models.Model):
                                         verbose_name='aviso de privacidad del comprobante')
     descuento_maximo = models.PositiveSmallIntegerField(
         default=10, verbose_name='descuento sin autorización (%)',
-        help_text='Un descuento mayor a este porcentaje requiere la autorización de Supervisión.')
+        help_text='Un descuento mayor a este porcentaje requiere la autorización de Administración.')
 
 
 class Empresa(models.Model):
@@ -243,9 +248,7 @@ class PuntoEmision(models.Model):
 class Operador(models.Model):
     class Rol(models.TextChoices):
         ADMIN = 'admin', 'Administración'
-        SUPERVISOR = 'supervisor', 'Supervisión'
         CAJA = 'caja', 'Caja'
-        BODEGA = 'bodega', 'Bodega'
 
     empresa = models.ForeignKey(Empresa, on_delete=models.PROTECT)
     local = models.ForeignKey(Local, null=True, blank=True, on_delete=models.PROTECT)
@@ -260,6 +263,11 @@ class Operador(models.Model):
     bloqueado_hasta = models.DateTimeField(null=True, blank=True, editable=False)
     ultimo_acceso = models.DateTimeField(null=True, blank=True, editable=False, verbose_name='último acceso')
     version_sesion = models.PositiveIntegerField(default=1, editable=False)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=models.Q(rol__in=['admin', 'caja']), name='operador_rol_admin_o_caja'),
+        ]
 
     def __str__(self):
         return self.nombre

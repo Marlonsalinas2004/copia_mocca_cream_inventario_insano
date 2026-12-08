@@ -52,7 +52,7 @@ def cerrar_turno(ctx, autorizacion, sesion, monto):
     if monto != esperado:
         responsable = autorizacion.exigir('caja.diferencia', motivo=(
             f'El conteo difiere en {dinero(monto - esperado)} USD del efectivo esperado. '
-            'Cerrar con diferencia requiere la autorización de Supervisión.'))
+            'Cerrar con diferencia requiere la autorización de Administración.'))
     sesion.fecha_cierre = timezone.now()
     sesion.monto_esperado = esperado
     sesion.monto_contado = monto
@@ -76,7 +76,7 @@ def finalizar_jornada(ctx, autorizacion, datos, sesion, hoy):
     turnos = turnos_jornada(ctx.punto, fecha)
     if not turnos.exists():
         raise ErrorOperacion('Esta jornada no tiene turnos registrados.')
-    responsable = autorizacion.exigir('caja.cierre_dia', motivo='El cierre diario requiere la autorización de Supervisión.')
+    responsable = autorizacion.exigir('caja.cierre_dia', motivo='El cierre diario requiere la autorización de Administración.')
     if sesion and sesion.fecha_operativa == fecha:
         validar_turno(sesion, datos.get('sesion'))
         cerrar_turno(ctx, autorizacion, sesion, monto_centavos(datos.get('monto')))
@@ -124,7 +124,7 @@ def operar_caja(ctx, datos, accion, autorizante=None):
         raise ErrorOperacion('Ingresa un monto positivo y un motivo para el movimiento.')
     responsable = ctx.operador
     if tipo != 'ingreso':
-        responsable = autorizacion.exigir('caja.salida', motivo='Los retiros y gastos de efectivo requieren la autorización de Supervisión.')
+        responsable = autorizacion.exigir('caja.salida', motivo='Los retiros y gastos de efectivo requieren la autorización de Administración.')
         monto = -monto
     if saldo_caja(sesion) + monto < 0:
         raise ErrorOperacion('El efectivo del turno no cubre la salida.')

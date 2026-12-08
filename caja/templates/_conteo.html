@@ -16,7 +16,7 @@
         <td>{{ i.minimo|floatformat:'-3' }} {{ i.unidad }}</td>
       </tr>{% endwith %}{% empty %}<tr><td class="table-empty" colspan="5">No hay insumos. Créalos en Gestión → Catálogos → Fichas de insumos.</td></tr>{% endfor %}
     </tbody></table></div>
-    {% if conteo.pedir_autorizacion %}{% include '_autorizacion.html' with texto='Corregir existencias que ya tenían movimientos requiere la autorización de Supervisión. Para el stock inicial no hace falta.' %}{% endif %}
+    {% if conteo.pedir_autorizacion %}{% include '_autorizacion.html' with texto='Corregir existencias que ya tenían movimientos requiere la autorización de Administración. Para el stock inicial no hace falta.' %}{% endif %}
     <div class="form-actions"><button class="primary" type="submit">Guardar conteo</button></div>
   </form>
 </section>

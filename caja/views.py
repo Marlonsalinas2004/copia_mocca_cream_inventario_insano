@@ -1,3 +1,4 @@
+import json
 import re
 import time
 from datetime import date
@@ -9,17 +10,18 @@ from django import forms
 from django.conf import settings
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Count, Sum
-from django.http import FileResponse, Http404, JsonResponse
+from django.db.models import Count, Exists, OuterRef, Sum
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
+from .fotos import foto_predeterminada, preparar_foto
 from .inventario import existencias
 from .models import (
-    Categoria, Cliente, ComprobanteElectronico, Configuracion, Factura, FormaPago, GrupoOpciones, Impresion,
+    Categoria, Cliente, ComprobanteElectronico, Configuracion, Factura, FormaPago, FotoProducto, GrupoOpciones, Impresion,
     IngredienteProducto, Insumo, MetodoPago, Opcion, Producto, ProductoGrupo, TarifaIVA,
     TipoIdentificacion, TipoProducto, UnidadMedida, Variante, Venta,
 )
@@ -35,7 +37,7 @@ class FormularioProducto(forms.Form):
     nombre = forms.CharField(max_length=80)
     categoria = forms.CharField(max_length=40)
     subcategoria = forms.CharField(max_length=40, required=False)
-    precio = forms.IntegerField(min_value=1, max_value=99999)
+    precio = forms.IntegerField(min_value=0, max_value=99999)
     activo = forms.BooleanField(required=False)
     visible_en_menu = forms.BooleanField(required=False)
     tipo = forms.ChoiceField(choices=TipoProducto.choices, required=False)
@@ -119,6 +121,7 @@ def datos_producto(producto, exigir=None):
         'precio': producto.precio_centavos, 'activo': producto.activo, 'categoria_activa': bool(producto.familia and producto.familia.activo),
         'subcategoria': producto.subcategoria, 'visible_en_menu': producto.visible_en_menu,
         'tipo': producto.tipo, 'codigo': producto.codigo, 'tarifa': producto.tarifa_id,
+        'foto': reverse('foto_producto', args=[producto.pk]) if getattr(producto, 'tiene_foto', False) else foto_predeterminada(producto),
         'control': producto.control_inventario,
         'receta': datos_receta(producto.receta.all()), 'grupos': grupos,
         'variantes': [datos_variante(producto, variante, exigir) for variante in producto.variantes.all() if variante.activo],
@@ -128,11 +131,25 @@ def datos_producto(producto, exigir=None):
 
 
 def catalogo(ctx):
-    productos = Producto.objects.filter(empresa=ctx.empresa).select_related('familia').prefetch_related(
+    productos = productos_con_foto(ctx).select_related('familia').prefetch_related(
         'receta', 'variantes__receta', 'variantes__tamano__empaques', 'grupos_asignados__grupo__opciones__producto_extra',
     ).order_by('familia__orden', 'id')
     exigir = exige_receta()
     return [datos_producto(producto, exigir) for producto in productos]
+
+
+def productos_con_foto(ctx):
+    return Producto.objects.filter(empresa=ctx.empresa).annotate(
+        tiene_foto=Exists(FotoProducto.objects.filter(producto_id=OuterRef('pk'))),
+    )
+
+
+@never_cache
+@require_GET
+@requiere('venta.cobrar', 'productos.editar')
+def foto_producto(request, pk):
+    foto = get_object_or_404(FotoProducto, producto_id=pk, producto__empresa=request.ctx.empresa)
+    return HttpResponse(bytes(foto.contenido), content_type='image/jpeg', headers={'X-Content-Type-Options': 'nosniff'})
 
 
 @never_cache
@@ -173,7 +190,7 @@ def productos(request):
 @transaction.atomic
 def editar_producto(request, pk):
     ctx = contexto(request)
-    return guardar_producto(request, ctx, get_object_or_404(Producto, pk=pk, empresa=ctx.empresa))
+    return guardar_producto(request, ctx, get_object_or_404(productos_con_foto(ctx), pk=pk))
 
 
 campo_cantidad = forms.DecimalField(min_value=Decimal('0.001'), max_value=1_000_000, max_digits=12, decimal_places=3)
@@ -201,7 +218,12 @@ def guardar_producto(request, ctx, producto):
         auditar('permiso.denegado', f'{request.method} {request.path}', ctx, permiso='productos.editar')
         return error('Solo Administración puede editar productos.', status=403)
     try:
-        entrada = datos_json(request)
+        if request.content_type == 'multipart/form-data':
+            entrada = json.loads(request.POST.get('producto', ''))
+            if not isinstance(entrada, dict):
+                raise ValueError
+        else:
+            entrada = datos_json(request)
         receta = obtener_receta(ctx, entrada['receta']) if 'receta' in entrada else None
     except (ValueError, forms.ValidationError):
         return error('Revisa los datos del producto. La receta requiere insumos distintos y cantidades válidas.')
@@ -209,6 +231,13 @@ def guardar_producto(request, ctx, producto):
     if not formulario.is_valid():
         return error('Completa el nombre, la categoría y el tipo e ingresa un precio válido.')
     datos = formulario.cleaned_data
+    if not datos['precio'] and (not producto.pk or producto.precio_centavos or datos['activo']):
+        return error('Completa el nombre, la categoría y el tipo e ingresa un precio válido.')
+    archivo = request.FILES.get('foto')
+    try:
+        imagen = preparar_foto(archivo) if archivo is not None else None
+    except forms.ValidationError as exc:
+        return error(exc.messages[0])
     control = datos['control'] or producto.control_inventario
     if control == 'unidad':
         cantidades = list(receta.values()) if receta is not None else list(producto.receta.values_list('cantidad', flat=True)) if producto.pk else []
@@ -241,6 +270,10 @@ def guardar_producto(request, ctx, producto):
         if Producto.objects.filter(empresa=ctx.empresa, codigo=producto.codigo).exclude(pk=producto.pk).exists():
             producto.codigo = f'LOCAL-{producto.pk}'
         producto.save(update_fields=['codigo'])
+    if imagen is not None:
+        FotoProducto.objects.update_or_create(producto=producto, defaults={'contenido': imagen})
+        producto.tiene_foto = True
+        auditar('producto.foto', f'Foto de {producto.nombre} actualizada.', ctx, producto=producto.pk)
     Variante.objects.update_or_create(producto=producto, principal=True,
                                       defaults={'precio_centavos': producto.precio_centavos}, create_defaults={
                                           'nombre': 'Porción habitual', 'precio_centavos': producto.precio_centavos,

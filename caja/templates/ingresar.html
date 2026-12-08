@@ -13,7 +13,13 @@
 <main class="acceso">
   <div class="acceso-marca"><img src="{% static 'caja/moccacream-logo.png' %}" width="180" height="60" alt="MoccaCream"></div>
 
-  {% if sin_administrador %}
+  {% if configuracion_pendiente %}
+  <section class="surface acceso-panel" role="alert">
+    <h1>Acceso pendiente de configurar</h1>
+    <p>Administración debe habilitar el acceso desde el servidor.</p>
+  </section>
+
+  {% elif sin_administrador %}
   <section class="surface acceso-panel" role="alert">
     <h1>No hay un administrador activo</h1>
     <p>Activa un operador con rol Administración desde la consola del servidor:</p>

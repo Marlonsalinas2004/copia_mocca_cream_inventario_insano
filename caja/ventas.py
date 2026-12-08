@@ -206,7 +206,7 @@ def confirmar_venta(request, token, metodo, pedido, cotizacion, datos, autorizan
     autoriza_descuento = None
     if descuento and descuento * 100 > bruto * config.descuento_maximo:
         autoriza_descuento = Autorizacion(ctx, autorizante).exigir(
-            'venta.descuento_alto', motivo=f'Un descuento mayor al {config.descuento_maximo} % requiere la autorización de Supervisión.')
+            'venta.descuento_alto', motivo=f'Un descuento mayor al {config.descuento_maximo} % requiere la autorización de Administración.')
     total = neto + propina
     if cotizacion is not None and cotizacion != total:
         raise ErrorOperacion('El precio cambió. Revisa el total y vuelve a cobrar.')

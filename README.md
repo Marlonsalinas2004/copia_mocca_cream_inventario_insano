@@ -29,12 +29,12 @@ Conecta la computadora y la tablet a la misma red Wi-Fi privada. En Windows, `ip
 
 Abre en Chrome o Samsung Internet la dirección que imprime el comando. La computadora ejecuta Django y guarda la base SQLite, y la tablet usa el navegador como pantalla de caja. Si necesitas otro puerto, agrega `--puerto 8010` al comando.
 
-En vertical, **Ver orden** abre el pedido sin salir del catálogo. En horizontal, ambos paneles se muestran juntos y el botón de cobro queda al pie de la orden. Las tablas anchas se pueden deslizar para mostrar las demás columnas.
+**Ver orden** abre el carrito sin salir del catálogo. En horizontal, se abre desde la derecha. Puedes cerrarlo y volver a abrirlo con el pedido intacto. Las tablas anchas se pueden deslizar para mostrar las demás columnas.
 
 ## Usar los módulos
 
 - **Punto de venta.** Elige **Consumidor final** o **Con datos del cliente** antes de registrar el cobro. La segunda opción admite cédula, RUC o pasaporte y guarda los datos del comprador en el comprobante. Registra efectivo o transferencia, referencias, descuentos y propinas.
-- **Productos.** En **Gestión → Catálogos** puedes editar precios y tamaños, asignar recetas y configurar opciones de sabor. El helado suave muestra **Precio pendiente** hasta que se registre su precio y se habilite para la venta.
+- **Productos.** En **Gestión → Catálogos** puedes editar precios y tamaños, asignar recetas y configurar opciones de sabor. En **Productos → Editar**, elige **Foto del producto** para cambiar la miniatura y guarda el producto. El helado suave muestra **Precio pendiente** hasta que se registre su precio y se habilite para la venta.
 - **Inventario.** Consulta cantidades por local en gramos, mililitros o unidades. Usa **Nuevo insumo** para cargar existencias iniciales y **Ajustar stock** para registrar una reposición, un conteo, una merma o un cambio de mínimo. El filtro **Solo stock bajo** muestra también los insumos agotados.
 - **Historial.** Consulta los totales del día, busca por folio o filtra por fecha y medio de pago. Abre el comprobante desde una venta registrada.
 - **Finanzas.** Abre la caja con un fondo inicial y registra ingresos, retiros o gastos. Si habrá otro turno en la misma fecha, usa **Cerrar solo el turno**. Al terminar el día, **Cerrar caja del día** guarda el efectivo esperado, el contado y la diferencia. Si queda un turno abierto de ayer, ciérralo antes de abrir caja y cobrar en la jornada de hoy.
@@ -53,7 +53,7 @@ La caja **solo vende lo que tiene receta y stock suficiente**. Cada venta descue
 - **Gestión → Recetas y medidas → Recetas por producto.** Para cada tamaño: el vaso que usa, los insumos por porción y la marca **Medidas confirmadas**. También lo que consume cada sabor o extra. **Calcular los demás tamaños** copia la receta de un tamaño medido a los otros en proporción a la capacidad del vaso.
 - **Gestión → Recetas y medidas → Tamaños y empaques.** Capacidad en ml y oz de cada vaso (bebidas calientes y frías por separado) y el empaque que se descuenta en cada venta.
 - **Gestión → Catálogos → Fichas de insumos.** Unidad, tipo, stock mínimo y **presentación de compra** (por ejemplo, «Galón» con 3785 ml o «Torta entera» con 12 porciones).
-- **Gestión → Conteo de inventario.** Registra lo contado físicamente, por presentación más lo suelto. El primer conteo de un insumo es su stock inicial; los siguientes son ajustes y requieren autorización de Supervisión.
+- **Gestión → Conteo de inventario.** Registra lo contado físicamente, por presentación más lo suelto. El primer conteo de un insumo es su stock inicial; los siguientes son ajustes y requieren autorización de Administración.
 - En **Inventario**, las reposiciones y mermas se pueden registrar en presentaciones.
 
 La migración carga **medidas estimadas** para todo el menú, marcadas como «Estimada». Mídelas en el local, corrígelas y marca cada tamaño como confirmado. El inventario empieza en cero: registra el primer conteo antes de vender.
@@ -64,21 +64,20 @@ Cada persona ingresa con su usuario y su clave o PIN. **Cambiar operador** deja 
 
 | Rol | Puede |
 | --- | --- |
-| Administración | Todo, incluidos productos y precios, ajustes, organización, catálogos, costos de compra y la bitácora de auditoría. |
-| Supervisión | Vender, consultar las ventas de todo el local, reportes, turnos y cierres, comprobantes y anulaciones, inventario y compras. Autoriza las acciones sensibles de Caja y Bodega. |
+| Administración | Todas las funciones, incluidos inventario, compras, proveedores, costos, reportes, productos, ajustes, organización y auditoría. Autoriza las acciones sensibles. |
 | Caja | Vender, ver las ventas y comprobantes de su punto de emisión y abrir y cerrar turnos. |
-| Bodega | Consultar el inventario, crear insumos, registrar reposiciones, compras y proveedores. No ve ventas ni costos de compra. |
 
-Algunas acciones requieren que otra persona con permiso, normalmente de Supervisión, escriba en ese momento su usuario y su clave o PIN:
+Para autorizar una acción desde la sesión de Caja, otra persona de Administración escribe su usuario y su clave o PIN:
 
 - un descuento mayor al límite de **Ajustes** (10 % por defecto);
 - retiros y gastos de efectivo, cierres de turno con diferencia y el cierre diario;
-- mermas y ajustes de inventario por conteo;
 - la anulación de una venta. Quien registró la venta nunca puede autorizar su propia anulación.
 
 **Gestión → Auditoría** muestra quién hizo cada acción, cuándo, desde qué punto e IP, y quién la autorizó: ingresos y fallos de acceso, permisos denegados, cambios de precio, descuentos, anulaciones, movimientos de caja e inventario, compras y cambios de operadores. La aplicación no permite editar ni borrar esos registros.
 
 En **Gestión → Organización → Operadores**, la clave o el PIN que asigna Administración son temporales y el operador debe cambiarlos al ingresar. Cambiar el rol, el local, la clave o desactivar a un operador cierra sus sesiones abiertas. Los operadores se desactivan en lugar de borrarse para conservar su historial, y nadie puede cambiar su propio rol.
+
+Al actualizar una base anterior, las cuentas de Supervisión y Bodega quedan inactivas con rol Caja. Su rol anterior queda registrado en la auditoría.
 
 Los permisos de cada rol están en `caja/permisos.py` (`PERMISOS_POR_ROL`). `caja/test_permisos.py` comprueba cada rol contra cada pantalla.
 
@@ -86,7 +85,7 @@ Los permisos de cada rol están en `caja/permisos.py` (`PERMISOS_POR_ROL`). `caj
 
 Al cobrar **Con datos del cliente**, la cédula, el RUC o el pasaporte identifican al cliente: si ya compró antes, sus datos se completan solos; si es nuevo, lo que se escribe queda guardado para la próxima compra. Un campo opcional vacío no borra el dato que ya estaba guardado.
 
-**Gestión → Clientes** (Supervisión y Administración) permite buscar por identificación o nombre y ver la ficha con sus compras. Administración puede corregir o eliminar los datos de la ficha. Los comprobantes ya registrados conservan su copia. Cada consulta queda en la auditoría.
+**Gestión → Clientes** (Administración) permite buscar por identificación o nombre y ver la ficha con sus compras. Administración puede corregir o eliminar los datos de la ficha. Los comprobantes ya registrados conservan su copia. Cada consulta queda en la auditoría.
 
 Los comprobantes con datos del cliente imprimen el **aviso de privacidad** configurado en **Ajustes**. Cada comprobante conserva el texto vigente al cobrar. El texto incluido es orientativo: revísalo con un profesional antes de usarlo con clientes reales.
 
@@ -101,3 +100,46 @@ Los comprobantes con datos del cliente imprimen el **aviso de privacidad** confi
 | Comprobantes | Registros internos de ventas y anulaciones con impresión y exportación XML. La anulación revierte el importe y permite reponer los ingredientes descontados. |
 
 `moccacream.sqlite3` es la base local de operación en Windows. `db.sqlite3` conserva la base de la versión anterior. Para usar otra base, indica su ruta en `HELADERIA_DB` antes de ejecutar la migración y arrancar el servidor.
+
+## Despliegue en un hosting
+
+Todas las cajas se conectan a la misma URL. Configura un punto de emisión por cajón físico en **Gestión → Organización → Puntos de emisión**. Este despliegue usa una instancia de la aplicación con SQLite en un volumen persistente del servidor. Incluye ese volumen en los respaldos del hosting.
+
+El servidor necesita estas variables de entorno.
+
+| Variable | Valor |
+| --- | --- |
+| `DJANGO_SETTINGS_MODULE` | `caja.settings_produccion` |
+| `HELADERIA_SECRET_KEY` | Una clave aleatoria exclusiva del hosting. Puedes generarla con `python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"`. Guárdala entre los secretos del hosting. |
+| `HELADERIA_HOSTS` | El dominio, por ejemplo `caja.ejemplo.com`, sin protocolo ni ruta. Se pueden separar varios dominios por comas. |
+| `HELADERIA_DB` | Ruta absoluta al archivo SQLite en el volumen persistente. |
+| `HELADERIA_PROXY_HTTPS` | `1` si un proxy de confianza termina HTTPS y sustituye la cabecera `X-Forwarded-Proto`. Deja el servidor WSGI accesible solo para ese proxy. |
+
+Instala las dependencias, prepara la base y reúne los archivos estáticos.
+
+```sh
+python -m pip install -r requirements.txt
+python manage.py migrate
+python manage.py collectstatic --noinput
+python manage.py check --deploy
+```
+
+Si vas a conservar el historial local, coloca primero un respaldo consistente de `moccacream.sqlite3` en la ruta configurada. Si la base es nueva, ejecuta `python manage.py restablecer_clave admin` en la consola del servidor y asigna una clave temporal. Administración la cambia al ingresar. La configuración de producción solo permite activar la cuenta inicial desde la consola.
+
+Sirve `/static/` desde el directorio `staticfiles/`. La aplicación WSGI es `caja.wsgi:application`. Este ejemplo inicia Gunicorn en un servidor Linux con el proxy en el mismo equipo.
+
+```sh
+python -m pip install gunicorn
+gunicorn --bind 127.0.0.1:8000 --workers 1 --threads 4 caja.wsgi:application
+```
+
+### Verificar la firma electrónica
+
+El verificador de firma comprueba la vigencia del PKCS#12 y hace una prueba local XAdES-BES con datos sintéticos.
+
+```sh
+python -m pip install -r requirements-firma-sri.txt
+python manage.py verificar_firma_sri --certificado /ruta/privada/firma.p12
+```
+
+La consola pide la clave sin mostrarla. En el hosting, la ruta y la clave también se pueden configurar como secretos mediante `HELADERIA_FIRMA_P12` y `HELADERIA_FIRMA_CLAVE`. Guarda el certificado fuera del repositorio y de los directorios públicos.

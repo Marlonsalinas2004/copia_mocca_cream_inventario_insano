@@ -67,7 +67,7 @@
           {% csrf_token %}<input type="hidden" name="accion" value="movimiento"><input type="hidden" name="sesion" value="{{ turno.pk }}"><input type="hidden" name="fecha_operativa" value="{{ fecha|date:'Y-m-d' }}">
           <div class="form-grid"><label>Tipo<select name="tipo"><option value="ingreso">Ingreso</option><option value="retiro">Retiro</option><option value="gasto">Gasto</option></select></label><label>Monto (USD)<input name="monto" type="number" min="0.01" max="1000000" step="0.01" required></label></div>
           <label>Motivo<input name="motivo" maxlength="200" required></label>
-          {% if 'caja.salida' not in permisos %}{% include '_autorizacion.html' with texto='Los retiros y gastos requieren la autorización de Supervisión. Para un ingreso, deja estos campos vacíos.' %}{% endif %}
+          {% if 'caja.salida' not in permisos %}{% include '_autorizacion.html' with texto='Los retiros y gastos requieren la autorización de Administración. Para un ingreso, deja estos campos vacíos.' %}{% endif %}
           <div><button class="secondary" type="submit">Registrar movimiento</button></div>
         </form>
       </article>
@@ -76,7 +76,7 @@
         <form action="{% url 'finanzas' %}" method="post" class="gestion-form caja-form fin-form">
           {% csrf_token %}<input type="hidden" name="sesion" value="{{ turno.pk }}"><input type="hidden" name="fecha_operativa" value="{{ fecha|date:'Y-m-d' }}">
           <label>Efectivo contado (USD)<input name="monto" type="number" min="0" max="1000000" step="0.01" inputmode="decimal" required></label>
-          {% if 'caja.diferencia' not in permisos or 'caja.cierre_dia' not in permisos %}{% include '_autorizacion.html' with texto='Supervisión debe autorizar el cierre diario y cualquier cierre de turno con diferencia de caja.' %}{% endif %}
+          {% if 'caja.diferencia' not in permisos or 'caja.cierre_dia' not in permisos %}{% include '_autorizacion.html' with texto='Administración debe autorizar el cierre diario y cualquier cierre de turno con diferencia de caja.' %}{% endif %}
           <div class="form-actions"><button class="primary" name="accion" value="cerrar_dia">Cerrar caja del día</button>{% if not turno_anterior %}<button class="secondary" name="accion" value="cerrar">Cerrar solo el turno</button>{% endif %}</div>
         </form>
       </article>
@@ -88,7 +88,7 @@
         </form>
       </article>{% endif %}
       {% if balance.turnos and not cierre %}<article class="surface gestion-box"><div><h2>Consolidar jornada</h2><p class="muted">El cierre reúne los conteos de todos los turnos de esta fecha.</p></div>
-        <form action="{% url 'finanzas' %}" method="post" class="gestion-form caja-form fin-form">{% csrf_token %}<input type="hidden" name="accion" value="cerrar_dia"><input type="hidden" name="fecha_operativa" value="{{ fecha|date:'Y-m-d' }}">{% if 'caja.cierre_dia' not in permisos %}{% include '_autorizacion.html' with texto='El cierre diario requiere la autorización de Supervisión.' %}{% endif %}<div><button class="primary" type="submit">Registrar cierre diario</button></div></form>
+        <form action="{% url 'finanzas' %}" method="post" class="gestion-form caja-form fin-form">{% csrf_token %}<input type="hidden" name="accion" value="cerrar_dia"><input type="hidden" name="fecha_operativa" value="{{ fecha|date:'Y-m-d' }}">{% if 'caja.cierre_dia' not in permisos %}{% include '_autorizacion.html' with texto='El cierre diario requiere la autorización de Administración.' %}{% endif %}<div><button class="primary" type="submit">Registrar cierre diario</button></div></form>
       </article>{% endif %}
     {% endif %}
   </section>

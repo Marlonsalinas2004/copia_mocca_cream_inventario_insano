@@ -6,13 +6,13 @@
   <meta name="theme-color" content="#47291f">
   <title>{{ config.negocio }} | Punto de venta</title>
   <link rel="icon" type="image/png" href="{% static 'caja/moccacream-icon.png' %}">
-  <link rel="stylesheet" href="{% static 'caja/caja.css' %}?v=menu-tablet-1">
-  <link rel="stylesheet" href="{% static 'caja/tablet.css' %}?v=menu-tablet-1">
+  <link rel="stylesheet" href="{% static 'caja/caja.css' %}?v=estado-productos-1">
+  <link rel="stylesheet" href="{% static 'caja/tablet.css' %}?v=carrito-1">
   <link rel="stylesheet" href="{% static 'caja/acceso.css' %}?v=en-vivo-1">
 </head>
 <body>
 {% include 'iconos.html' %}
-<div class="app" id="app" data-negocio="{{ config.negocio }}" data-catalogo="{% url 'productos' %}" data-inventario="{% url 'inventario' %}" data-ventas="{% url 'historial' %}" data-ajustes="{% url 'ajustes' %}" data-photos="{% static 'caja/fotos/' %}" data-caja-estado="{{ estado_caja }}" data-contexto="{{ contexto.empresa.pk }}-{{ contexto.punto.pk }}" data-clientes="{% url 'buscar_cliente' %}" data-ingreso="{% url 'ingresar' %}" data-clave="{% url 'cambiar_clave' %}">
+<div class="app" id="app" data-negocio="{{ config.negocio }}" data-catalogo="{% url 'productos' %}" data-inventario="{% url 'inventario' %}" data-ventas="{% url 'historial' %}" data-ajustes="{% url 'ajustes' %}" data-caja-estado="{{ estado_caja }}" data-contexto="{{ contexto.empresa.pk }}-{{ contexto.punto.pk }}" data-clientes="{% url 'buscar_cliente' %}" data-ingreso="{% url 'ingresar' %}" data-clave="{% url 'cambiar_clave' %}">
   <a class="skip-link" href="#contenido">Ir al contenido</a>
   <aside class="sidebar">
     <a class="brand" href="#venta">
@@ -46,11 +46,11 @@
           <div class="catalogo-head">
             <div><h2>Menú</h2><p id="catalogo-cuenta" role="status"></p></div>
             <label class="search"><svg aria-hidden="true"><use href="#i-buscar"/></svg><span class="sr-only">Buscar producto</span><input id="busqueda" type="search" placeholder="Buscar producto…" autocomplete="off"></label>
+            <button class="primary mobile-order" id="ver-orden" type="button" aria-haspopup="dialog" aria-controls="orden-dialogo" aria-expanded="false" hidden><svg aria-hidden="true"><use href="#i-bolsa"/></svg><span id="orden-acceso-texto">Ver orden</span><span id="orden-acceso-cantidad" class="mobile-order-cuenta" hidden></span><strong>$0,00</strong></button>
           </div>
           <div class="categorias" id="categorias" role="group" aria-label="Filtrar por categoría"></div>
         </div>
         <div class="catalogo-contenido" id="productos"></div>
-        <button class="primary mobile-order" id="ver-orden" type="button" aria-haspopup="dialog" aria-controls="orden-dialogo" hidden><svg aria-hidden="true"><use href="#i-bolsa"/></svg><span id="orden-acceso-texto">Ver orden</span><span id="orden-acceso-cantidad" class="mobile-order-cuenta" hidden></span><strong>$0,00</strong></button>
       </div>
 
       <template id="orden-origen"></template>
@@ -153,7 +153,7 @@
         <label>Medio de pago predeterminado<select name="pago_predeterminado">{% for codigo, etiqueta in metodos %}<option value="{{ codigo }}" {% if config.pago_predeterminado == codigo %}selected{% endif %}>{{ etiqueta }}</option>{% endfor %}</select></label>
         <h3>Controles</h3>
         <label>Descuento máximo sin autorización (%)<input name="descuento_maximo" type="number" min="0" max="100" step="1" value="{{ config.descuento_maximo }}" required></label>
-        <p class="muted">Un descuento mayor necesita el usuario y la clave o PIN de una persona de Supervisión.</p>
+        <p class="muted">Un descuento mayor necesita el usuario y la clave o PIN de una persona de Administración.</p>
         <label class="checkbox"><input name="exigir_receta" type="checkbox" {% if config.exigir_receta %}checked{% endif %}><span>Vender solo productos con receta e inventario suficiente</span></label>
         <p class="muted">Recomendado. Si lo desactivas, los productos sin receta se venden sin descontar inventario.</p>
         <h3>Comprobante</h3>
@@ -175,6 +175,12 @@
 <dialog id="producto-modal" aria-labelledby="producto-titulo">
   <form id="producto-form">
     <div class="dialog-head"><h2 id="producto-titulo">Nuevo producto</h2><button class="icon-button" type="button" id="cerrar-producto" aria-label="Cerrar"><svg aria-hidden="true"><use href="#i-cerrar"/></svg></button></div>
+    <div class="producto-foto">
+      <div id="producto-foto-vista" aria-hidden="true"></div>
+      <label>Foto del producto<input name="foto" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="producto-foto-ayuda">
+        <small id="producto-foto-ayuda" class="muted">JPG, PNG o WebP de hasta 8 MB.</small>
+      </label>
+    </div>
     <label>Nombre<input name="nombre" maxlength="80" required autofocus></label>
     <label>Categoría<input name="categoria" maxlength="40" list="opciones-categoria" required><datalist id="opciones-categoria"></datalist></label>
     <label>Sección dentro de la categoría (opcional)<input name="subcategoria" maxlength="40"></label>
@@ -223,8 +229,8 @@
   <form id="autorizacion-form">
     <div class="dialog-head"><h2 id="autorizacion-titulo">Autorización requerida</h2><button class="icon-button" id="cerrar-autorizacion" type="button" aria-label="Cerrar"><svg aria-hidden="true"><use href="#i-cerrar"/></svg></button></div>
     <p id="autorizacion-motivo"></p>
-    <p class="muted">Una persona con permiso, distinta de quien opera, debe ingresar su usuario y su clave o PIN. Queda registrado en la auditoría.</p>
-    <label>Usuario que autoriza<input name="usuario" maxlength="50" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+    <p class="muted">Una persona de Administración, distinta de quien opera, debe ingresar su usuario y su clave o PIN. Queda registrado en la auditoría.</p>
+    <label>Usuario de Administración<input name="usuario" maxlength="50" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
     <label>Clave o PIN<input name="clave" type="password" maxlength="128" autocomplete="off" required></label>
     <div class="form-actions"><button class="secondary" id="cancelar-autorizacion" type="button">Cancelar</button><button class="primary" type="submit">Autorizar</button></div>
   </form>
@@ -234,7 +240,7 @@
 {{ insumos|json_script:'insumos-json' }}
 {{ config_json|json_script:'config-json' }}
 {{ permisos_lista|json_script:'permisos-json' }}
-<script defer src="{% static 'caja/caja.js' %}?v=en-vivo-1"></script>
+<script defer src="{% static 'caja/caja.js' %}?v=estado-productos-1"></script>
 <script defer src="{% static 'caja/tablet.js' %}"></script>
 </body>
 </html>

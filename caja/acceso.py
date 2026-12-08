@@ -3,6 +3,7 @@ import re
 import time
 
 from django import forms
+from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
 from django.db import transaction
 from django.db.models import F
@@ -132,6 +133,8 @@ def destino_seguro(request, operador):
 @require_http_methods(['GET', 'POST'])
 def ingresar(request):
     if requiere_configuracion_inicial():
+        if not settings.HELADERIA_CONFIGURACION_INICIAL_WEB:
+            return render(request, 'ingresar.html', {'configuracion_pendiente': True}, status=503)
         return configuracion_inicial(request)
     ctx, _ = cargar_contexto(request)
     if ctx is not None and request.method == 'GET':

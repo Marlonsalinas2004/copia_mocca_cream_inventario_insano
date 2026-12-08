@@ -5,7 +5,6 @@ from .models import Categoria, Insumo, Operador, Producto, PuntoEmision, RecetaV
 
 CLAVE = 'clave-de-prueba-9'
 PIN = '4826'
-ROLES = {'admin': Operador.Rol.ADMIN, 'supervisor': Operador.Rol.SUPERVISOR, 'bodega': Operador.Rol.BODEGA}
 
 
 def preparar_operador(usuario, rol=None, **extra):
@@ -13,7 +12,7 @@ def preparar_operador(usuario, rol=None, **extra):
     punto = PuntoEmision.objects.select_related('local__empresa').get(pk=1)
     operador = Operador.objects.filter(usuario=usuario).first() or Operador(
         usuario=usuario, nombre=usuario.capitalize(), empresa=punto.local.empresa, local=punto.local)
-    operador.rol = rol or ROLES.get(usuario, operador.rol)
+    operador.rol = rol or (Operador.Rol.ADMIN if usuario == 'admin' else operador.rol)
     operador.clave_hash = make_password(CLAVE)
     operador.pin_hash = make_password(PIN)
     operador.debe_cambiar_clave = False

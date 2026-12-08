@@ -337,7 +337,7 @@ def aplicar_conteo(ctx, datos, insumos, autorizante):
     responsable = ctx.operador
     if ajustes:
         responsable = Autorizacion(ctx, autorizante).exigir(
-            'inventario.ajuste', motivo='Corregir existencias con un conteo requiere la autorización de Supervisión.')
+            'inventario.ajuste', motivo='Corregir existencias con un conteo requiere la autorización de Administración.')
     cambios = []
     for insumo, total in conteo:
         diferencia = total - saldos.get(insumo.pk, 0)

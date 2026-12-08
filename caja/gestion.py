@@ -354,7 +354,7 @@ def anular_venta(ctx, datos, autorizante):
     venta = doc.venta
     # Separación de funciones: quien registró la venta no puede autorizar su propia anulación.
     responsable = Autorizacion(ctx, autorizante).exigir('comprobante.anular', excluir={venta.operador_id}, motivo=(
-        'Anular una venta requiere la autorización de Supervisión, y no puede darla quien registró la venta.'))
+        'Anular una venta requiere la autorización de Administración, y no puede darla quien registró la venta.'))
     motivo = (datos.get('motivo') or '').strip()
     if not doc.admite_anulacion or venta.estado != m.Venta.Estado.EMITIDA:
         raise ErrorOperacion('El comprobante no corresponde a una venta que pueda anularse.')
@@ -504,7 +504,7 @@ def gestion(request):
                     'filas': [(fila.pk, [valor_celda(fila, campo) for campo in columnas]) for fila in pagina]}
         if recurso == 'operadores':
             admins = listado.filter(rol=m.Operador.Rol.ADMIN, activo=True).count()
-            catalogo['aviso'] = (f'Hay {admins} administradores activos. Conviene tener pocos y usar Supervisión o Caja para el trabajo diario.'
+            catalogo['aviso'] = (f'Hay {admins} administradores activos. Conviene tener pocos y usar Caja para el trabajo diario.'
                                  if admins > 2 else '')
             catalogo['roles'] = [(etiqueta, sorted(PERMISOS[p] for p in PERMISOS_POR_ROL[valor]))
                                  for valor, etiqueta in m.Operador.Rol.choices]

@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from django.test import Client, TestCase
 
-from .apoyo_pruebas import PIN, ingresar, preparar_caja_prueba, preparar_operador
+from .apoyo_pruebas import ingresar, preparar_caja_prueba
 from .models import (Configuracion, EmpaqueTamano, Insumo, MovimientoInventario, Opcion, Operador, Producto, RecetaVariante,
                      RegistroAuditoria, StockLocal, Tamano, Variante)
 
@@ -104,17 +104,14 @@ class VentaConInventarioTest(TestCase):
         Configuracion.objects.update_or_create(pk=1, defaults={'exigir_receta': False})
         self.assertEqual(self.vender().status_code, 200)
 
-    def test_conteo_posterior_requiere_autorizacion_para_bodega(self):
-        bodega = cliente('bodega', R.BODEGA)
-        preparar_operador('supervisor', R.SUPERVISOR)
-        self.assertEqual(self.contar(bodega, {'Hielo': ('1', '')}).status_code, 302)
-        self.assertContains(self.contar(bodega, {'Hielo': ('', '500')}), 'requiere la autorización')
-        self.assertEqual(self.saldo('Hielo'), 2000)
-        autorizado = self.contar(bodega, {'Hielo': ('', '500')}, autoriza_usuario='supervisor', autoriza_clave=PIN)
-        self.assertEqual(autorizado.status_code, 302)
+    def test_conteo_inicial_y_posterior_reservados_a_administracion(self):
+        self.assertEqual(self.contar(self.cajero, {'Hielo': ('1', '')}).status_code, 403)
+        self.assertEqual(self.contar(self.admin, {'Hielo': ('1', '')}).status_code, 302)
+        self.assertEqual(self.contar(self.cajero, {'Hielo': ('', '500')}).status_code, 403)
+        self.assertEqual(self.contar(self.admin, {'Hielo': ('', '500')}).status_code, 302)
         self.assertEqual(self.saldo('Hielo'), 500)
         registro = RegistroAuditoria.objects.filter(accion='inventario.conteo').order_by('-pk').first()
-        self.assertEqual(registro.autorizado_por.usuario, 'supervisor')
+        self.assertEqual(registro.operador.usuario, 'admin')
 
     def test_reposicion_en_presentaciones(self):
         leche = Insumo.objects.get(nombre='Leche entera')
@@ -130,9 +127,8 @@ class EditorRecetasTest(TestCase):
         self.capuchino = Producto.objects.get(codigo='MC-CAPUCHINO')
         self.ruta = f'/gestion/?seccion=recetas&producto={self.capuchino.pk}'
 
-    def test_solo_administracion_edita_recetas_y_cualquier_rol_con_stock_cuenta(self):
+    def test_solo_administracion_edita_recetas(self):
         self.assertEqual(cliente('cajero', R.CAJA).get(self.ruta).status_code, 403)
-        self.assertEqual(cliente('supervisor', R.SUPERVISOR).get('/gestion/?seccion=conteo').status_code, 200)
         self.assertContains(self.admin.get('/gestion/?seccion=recetas&filtro=estimadas'), 'Capuchino')
 
     def test_guardar_receta_confirmada_de_un_tamano(self):

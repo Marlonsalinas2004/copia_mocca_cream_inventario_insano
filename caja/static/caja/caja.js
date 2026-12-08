@@ -7,7 +7,7 @@ const botonCobrar = id('boton-cobrar');
 const accesoOrden = id('ver-orden');
 const panelOrden = id('orden-dialogo');
 const orden = id('orden');
-const formatoCompacto = matchMedia('(max-width: 649px), (max-width: 920px) and (orientation: portrait)');
+const ordenDesplegable = matchMedia('(orientation: landscape), (max-width: 920px)');
 const medios = [...cobro.querySelectorAll('[name=pago]')];
 const config = JSON.parse(id('config-json').textContent);
 const numero = new Intl.NumberFormat('es-EC', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -20,12 +20,6 @@ const medioActual = () => medios.find(medio => medio.checked).value;
 const claveSesion = app.dataset.contexto === '1-1' ? 'heladeria-pedido-v1' : `heladeria-pedido-${app.dataset.contexto}`;
 const camposComprador = ['nombre', 'tipo', 'identificacion', 'correo', 'direccion', 'telefono'];
 const permisos = new Set(JSON.parse(id('permisos-json').textContent));
-const fotos = {
-  vainilla: 'vainilla', chocolate: 'chocolate', fresa: 'fresa', maracuya: 'maracuya',
-  'copa mixta': 'copa-mixta', 'copa de chocolate': 'copa-chocolate',
-  'batido de vainilla': 'batido-vainilla', 'batido de chocolate': 'batido-chocolate', 'batido de fresa': 'batido-fresa',
-  'cafe americano': 'cafe-americano', capuchino: 'capuchino', 'chocolate caliente': 'chocolate-caliente',
-};
 const iconosMenu = {
   'Helado suave': 'helado', 'Bebidas calientes': 'taza', 'Bebidas frías': 'batido',
   Nevados: 'nevado', Postres: 'postre', Sándwiches: 'sandwich', Batidos: 'batido',
@@ -111,10 +105,13 @@ function pedirAutorizacion(mensaje) {
 for (const clave of ['cerrar-autorizacion', 'cancelar-autorizacion']) id(clave).addEventListener('click', () => dialogoAutorizacion.close());
 
 async function solicitar(url, datos) {
+  const esFormulario = datos instanceof FormData;
   const opciones = datos === undefined ? { headers: { Accept: 'application/json' } } : {
-    method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRFToken': cobro.elements.csrfmiddlewaretoken.value },
-    body: JSON.stringify(datos),
+    method: 'POST',
+    headers: { Accept: 'application/json', 'X-CSRFToken': cobro.elements.csrfmiddlewaretoken.value },
+    body: esFormulario ? datos : JSON.stringify(datos),
   };
+  if (datos !== undefined && !esFormulario) opciones.headers['Content-Type'] = 'application/json';
   const respuesta = await fetch(url, opciones);
   const resultado = await respuesta.json();
   if (respuesta.status === 401) {
@@ -123,7 +120,7 @@ async function solicitar(url, datos) {
       : `${app.dataset.ingreso}?${new URLSearchParams({ motivo: resultado.sesion || '', siguiente: location.pathname + location.hash })}`;
     location.assign(destino);
   }
-  if (respuesta.status === 403 && resultado.autorizacion && datos !== undefined) {
+  if (respuesta.status === 403 && resultado.autorizacion && datos !== undefined && !esFormulario) {
     const credenciales = await pedirAutorizacion(resultado.error);
     if (credenciales) return solicitar(url, { ...datos, autorizacion: credenciales });
   }
@@ -169,17 +166,17 @@ function guardarPedido() {
 
 function ilustracion(producto, clase) {
   const nodo = elemento('span', '', clase);
-  const foto = fotos[normalizar(producto.nombre)];
   const dibujo = producto.tipo === 'topping' ? 'toppings' : iconosMenu[producto.categoria] || 'helado';
-  if (typeof foto === 'string') {
+  nodo.setAttribute('aria-hidden', 'true');
+  if (producto.foto) {
     const imagen = elemento('img');
     imagen.alt = '';
-    imagen.width = 450;
-    imagen.height = 357;
+    imagen.width = 38;
+    imagen.height = 38;
     imagen.loading = 'lazy';
     imagen.decoding = 'async';
     imagen.addEventListener('error', () => imagen.replaceWith(icono(dibujo)), { once: true });
-    imagen.src = `${app.dataset.photos}${foto}.webp`;
+    imagen.src = producto.foto;
     nodo.append(imagen);
   } else {
     nodo.append(icono(dibujo));
@@ -368,7 +365,9 @@ function renderizarCatalogo() {
       acceso.append(icono(seleccion ? 'derecha' : 'plus'));
       pie.append(acceso);
     }
-    seleccionar.append(elemento('strong', producto.nombre, 'product-name'), pie);
+    const detalle = elemento('span', '', 'product-detail');
+    detalle.append(elemento('strong', producto.nombre, 'product-name'), pie);
+    seleccionar.append(ilustracion(producto, 'thumbnail product-thumbnail'), detalle);
     tarjeta.append(seleccionar);
     secciones.get(titulo).grilla.append(tarjeta);
   }
@@ -564,7 +563,7 @@ function renderizarPedido() {
   cantidad.hidden = !unidades;
   cantidad.textContent = plural(unidades, 'artículo', 'artículos');
   id('orden-acceso-texto').textContent = id('ride').hidden ? 'Ver orden' : 'Ver comprobante';
-  accesoOrden.hidden = !formatoCompacto.matches;
+  accesoOrden.hidden = !ordenDesplegable.matches;
   id('limpiar').disabled = Boolean(intento) || !pedido.size;
   renderizarPago();
 }
@@ -645,7 +644,7 @@ cobro.addEventListener('submit', async evento => {
     guardarPedido();
     actualizarBotonesCatalogo();
     renderizarPedido();
-    if (!id('module-venta').hidden && (!formatoCompacto.matches || panelOrden.open)) {
+    if (!id('module-venta').hidden && (!ordenDesplegable.matches || panelOrden.open)) {
       const comprobante = id('ride');
       const resultado = comprobante.hidden ? id('estado') : comprobante;
       if (!resultado.hidden) resultado.scrollIntoView({ block: 'nearest' });
@@ -656,9 +655,10 @@ cobro.addEventListener('submit', async evento => {
 
 id('busqueda').addEventListener('input', renderizarCatalogo);
 accesoOrden.addEventListener('click', () => {
-  if (!formatoCompacto.matches || panelOrden.open) return;
+  if (!ordenDesplegable.matches || panelOrden.open) return;
   panelOrden.append(orden);
   panelOrden.showModal();
+  accesoOrden.setAttribute('aria-expanded', 'true');
   id('cerrar-orden').focus({ preventScroll: true });
   if (!id('ride').hidden) id('ride').scrollIntoView({ block: 'nearest' });
 });
@@ -666,11 +666,12 @@ id('cerrar-orden').addEventListener('click', () => panelOrden.close());
 panelOrden.addEventListener('close', () => {
   if (panelOrden.open) return;
   id('orden-origen').after(orden);
-  if (formatoCompacto.matches && !id('module-venta').hidden) accesoOrden.focus({ preventScroll: true });
+  accesoOrden.setAttribute('aria-expanded', 'false');
+  if (ordenDesplegable.matches && !id('module-venta').hidden) accesoOrden.focus({ preventScroll: true });
 });
-formatoCompacto.addEventListener('change', () => {
-  if (!formatoCompacto.matches && panelOrden.open) panelOrden.close();
-  accesoOrden.hidden = !formatoCompacto.matches;
+ordenDesplegable.addEventListener('change', () => {
+  if (!ordenDesplegable.matches && panelOrden.open) panelOrden.close();
+  accesoOrden.hidden = !ordenDesplegable.matches;
 });
 cobro.addEventListener('input', () => { renderizarPago(); guardarPedido(); });
 id('exacto').addEventListener('click', () => {
@@ -804,15 +805,17 @@ function renderizarAdmin() {
     productoCelda.append(ilustracion(producto, 'thumbnail'), elemento('span', producto.nombre));
     nombre.append(productoCelda);
     const disponibilidad = elemento('td');
+    const estado = elemento('div', '', 'estado-producto');
     const porciones = porcionesDisponibles(producto);
     const sinReceta = porciones === null;
     const textoEstado = !producto.activo ? (producto.precio ? 'Inactivo' : 'Precio pendiente')
       : producto.tipo === 'topping' ? 'Como extra' : !producto.visible_en_menu ? 'Fuera del menú'
         : sinReceta ? 'Sin receta' : porciones === 0 ? 'Sin inventario' : 'Disponible';
-    disponibilidad.append(elemento('span', textoEstado, `pill${textoEstado === 'Disponible' ? ' available' : ['Sin inventario', 'Sin receta'].includes(textoEstado) ? ' low' : ''}`));
+    estado.append(elemento('span', textoEstado, `pill${textoEstado === 'Disponible' ? ' available' : ['Sin inventario', 'Sin receta'].includes(textoEstado) ? ' low' : ''}`));
     if (producto.variantes.some(variante => variante.receta.length && !variante.confirmada)) {
-      disponibilidad.append(' ', elemento('span', 'Medidas estimadas', 'pill'));
+      estado.append(elemento('small', 'Medidas estimadas'));
     }
+    disponibilidad.append(estado);
     const accion = elemento('td', '', 'table-action');
     const editar = boton('Editar', 'secondary', () => abrirProducto(producto));
     editar.setAttribute('aria-label', `Editar ${producto.nombre}`);
@@ -829,6 +832,32 @@ function renderizarAdmin() {
 
 const dialogo = id('producto-modal');
 const formularioProducto = id('producto-form');
+let vistaFotoUrl;
+
+function actualizarVistaFoto() {
+  if (vistaFotoUrl) URL.revokeObjectURL(vistaFotoUrl);
+  const archivo = formularioProducto.elements.foto.files[0];
+  vistaFotoUrl = archivo ? URL.createObjectURL(archivo) : undefined;
+  id('producto-foto-vista').replaceChildren(ilustracion({
+    ...productoEditado, foto: vistaFotoUrl || productoEditado?.foto,
+  }, 'thumbnail'));
+}
+
+async function fotoParaEnviar(archivo) {
+  if (archivo.type !== 'image/webp' && !/\.webp$/i.test(archivo.name)) return archivo;
+  const imagen = await createImageBitmap(archivo).catch(() => null);
+  if (!imagen) return archivo;
+  const escala = Math.min(1, 192 / Math.max(imagen.width, imagen.height));
+  const lienzo = elemento('canvas');
+  lienzo.width = Math.max(1, Math.round(imagen.width * escala));
+  lienzo.height = Math.max(1, Math.round(imagen.height * escala));
+  const contexto = lienzo.getContext('2d');
+  contexto.fillStyle = '#fff8f1';
+  contexto.fillRect(0, 0, lienzo.width, lienzo.height);
+  contexto.drawImage(imagen, 0, 0, lienzo.width, lienzo.height);
+  imagen.close();
+  return await new Promise(resolver => lienzo.toBlob(resolver, 'image/jpeg', .9)) || archivo;
+}
 
 function abrirProducto(producto) {
   productoEditado = producto;
@@ -837,7 +866,9 @@ function abrirProducto(producto) {
   campos.nombre.value = producto?.nombre || '';
   campos.categoria.value = producto?.categoria || '';
   campos.subcategoria.value = producto?.subcategoria || '';
-  campos.precio.value = producto?.precio ? decimal(producto.precio) : '';
+  campos.precio.value = producto ? decimal(producto.precio) : '';
+  campos.foto.value = '';
+  actualizarVistaFoto();
   campos.codigo.value = producto?.codigo || '';
   campos.tarifa.value = producto?.tarifa || '';
   campos.activo.checked = producto?.activo ?? true;
@@ -855,24 +886,43 @@ function abrirProducto(producto) {
 id('nuevo-producto').addEventListener('click', () => abrirProducto(null));
 id('buscar-admin').addEventListener('input', renderizarAdmin);
 for (const clave of ['cerrar-producto', 'cancelar-producto']) id(clave).addEventListener('click', () => dialogo.close());
+formularioProducto.elements.foto.addEventListener('change', actualizarVistaFoto);
+dialogo.addEventListener('close', () => {
+  if (dialogo.open || !vistaFotoUrl) return;
+  URL.revokeObjectURL(vistaFotoUrl);
+  vistaFotoUrl = undefined;
+});
 formularioProducto.addEventListener('submit', async evento => {
   evento.preventDefault();
   const campos = formularioProducto.elements;
   const precio = centavos(campos.precio.value);
-  if (precio === null || precio < 1 || precio > 99999) {
+  const actual = productoEditado;
+  if (precio === null || precio > 99999 || (precio === 0 && (actual?.precio !== 0 || campos.activo.checked))) {
     aviso(id('producto-estado'), 'Ingresa un precio entre $0,01 y $999,99.', 'error');
     campos.precio.focus();
     return;
   }
+  const archivo = campos.foto.files[0];
+  if (archivo && archivo.size > 8 * 1024 * 1024) {
+    aviso(id('producto-estado'), 'Elige una foto de hasta 8 MB.', 'error');
+    campos.foto.focus();
+    return;
+  }
   const guardar = formularioProducto.querySelector('[type=submit]');
-  const actual = productoEditado;
   guardar.disabled = true;
   try {
-    const producto = await solicitar(actual?.url || app.dataset.catalogo, {
+    const datos = {
       nombre: campos.nombre.value, categoria: campos.categoria.value, precio, activo: campos.activo.checked,
       subcategoria: campos.subcategoria.value, visible_en_menu: campos.visible_en_menu.checked,
       tipo: campos.tipo.value, codigo: campos.codigo.value, tarifa: campos.tarifa.value,
-    });
+    };
+    let cuerpo = datos;
+    if (archivo) {
+      cuerpo = new FormData();
+      cuerpo.set('producto', JSON.stringify(datos));
+      cuerpo.set('foto', await fotoParaEnviar(archivo), 'foto-producto');
+    }
+    const producto = await solicitar(actual?.url || app.dataset.catalogo, cuerpo);
     productos.set(producto.id, producto);
     sincronizarCatalogo([...productos.values()]);
     refrescarCatalogo().catch(() => {});

@@ -1,4 +1,4 @@
-"""Permisos por rol, autorizaciones de supervisor, alcance de los datos y bitácora de auditoría.
+"""Permisos por rol, autorizaciones de Administración, alcance de los datos y bitácora de auditoría.
 
 Las vistas preguntan por permisos («¿puede anular comprobantes?») y nunca por roles.
 Para crear o ajustar un rol basta con editar PERMISOS_POR_ROL.
@@ -46,16 +46,9 @@ TODOS = frozenset(PERMISOS)
 R = Operador.Rol
 PERMISOS_POR_ROL = {
     R.ADMIN: TODOS,
-    R.SUPERVISOR: frozenset({
-        'venta.cobrar', 'venta.descuento_alto', 'ventas.ver_local',
-        'caja.turno', 'caja.salida', 'caja.diferencia', 'caja.cierre_dia', 'reportes.ver',
-        'comprobantes.ver', 'comprobante.anular',
-        'inventario.ver', 'inventario.mover', 'inventario.ajuste', 'compras.registrar', 'clientes.ver',
-    }),
     R.CAJA: frozenset({
         'venta.cobrar', 'ventas.ver_punto', 'caja.turno', 'comprobantes.ver',
     }),
-    R.BODEGA: frozenset({'inventario.ver', 'inventario.mover', 'compras.registrar'}),
 }
 
 # Cada sección de Gestión exige un permiso. Las pestañas que el operador no puede usar no se muestran.
@@ -146,7 +139,7 @@ def verificar_credencial(operador, secreto, *, punto=None, ip=None, motivo='ingr
     return False
 
 
-# --- Autorización de supervisor -------------------------------------------------------------------
+# --- Autorización de Administración ---------------------------------------------------------------
 
 class SinPermiso(Exception):
     def __init__(self, permiso, mensaje=None):

@@ -148,7 +148,7 @@ def finanzas(request):
     if vista == 'caja' and not ctx.puede('caja.turno'):
         vista = 'reportes'
     if vista == 'reportes' and not ctx.puede('reportes.ver'):
-        return denegar(request, 'Los reportes de ventas están disponibles para Supervisión y Administración.', 'reportes.ver')
+        return denegar(request, 'Los reportes de ventas están disponibles para Administración.', 'reportes.ver')
     hoy = timezone.localdate()
     requiere_autorizacion = ''
     abierta = sesion_abierta(ctx.punto) if vista == 'caja' else None

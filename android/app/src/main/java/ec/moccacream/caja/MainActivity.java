@@ -1,6 +1,7 @@
 package ec.moccacream.caja;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -13,6 +14,8 @@ import android.view.Gravity;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
@@ -35,12 +38,14 @@ import java.util.Collections;
 
 public final class MainActivity extends Activity {
     private static final int SAVE_DOCUMENT = 1;
+    private static final int SELECT_PHOTO = 2;
     private static final int PORT = 8765;
     private static final String HOST = "127.0.0.1";
     private static final String URL = "http://" + HOST + ":" + PORT + "/";
     private static String serverToken;
     private WebView webView;
     private String downloadUrl;
+    private ValueCallback<Uri[]> photoSelection;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -104,6 +109,26 @@ public final class MainActivity extends Activity {
         webView.getSettings().setAllowFileAccess(false);
         webView.getSettings().setAllowContentAccess(false);
         webView.addJavascriptInterface(new ReceiptPrinter(), "MoccaCreamAndroid");
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (photoSelection != null) {
+                    photoSelection.onReceiveValue(null);
+                }
+                photoSelection = callback;
+                Intent picker = new Intent(Intent.ACTION_GET_CONTENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("image/*")
+                        .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/jpeg", "image/png", "image/webp"});
+                try {
+                    startActivityForResult(picker, SELECT_PHOTO);
+                } catch (ActivityNotFoundException error) {
+                    photoSelection = null;
+                    callback.onReceiveValue(null);
+                }
+                return true;
+            }
+        });
         webView.setDownloadListener((url, userAgent, disposition, mimeType, length) -> {
             Uri uri = Uri.parse(url);
             String type = documentType(uri);
@@ -193,6 +218,16 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == SELECT_PHOTO) {
+            ValueCallback<Uri[]> callback = photoSelection;
+            photoSelection = null;
+            if (callback != null) {
+                Uri photo = result == RESULT_OK && data != null ? data.getData() : null;
+                callback.onReceiveValue(photo != null && "content".equals(photo.getScheme())
+                        ? new Uri[]{photo} : null);
+            }
+            return;
+        }
         if (request != SAVE_DOCUMENT) {
             return;
         }
@@ -256,6 +291,10 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (photoSelection != null) {
+            photoSelection.onReceiveValue(null);
+            photoSelection = null;
+        }
         if (webView != null) {
             setContentView(new FrameLayout(this));
             webView.destroy();

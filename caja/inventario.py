@@ -175,7 +175,7 @@ def registrar_movimiento(ctx, insumo, formulario, autorizante):
         return error('El movimiento supera la existencia disponible o el máximo permitido.')
     permiso = 'inventario.ajuste' if operacion in (TipoMovimiento.AJUSTE, TipoMovimiento.MERMA) else 'inventario.mover'
     responsable = Autorizacion(ctx, autorizante).exigir(
-        permiso, motivo='Las mermas y los ajustes por conteo requieren la autorización de Supervisión.'
+        permiso, motivo='Las mermas y los ajustes por conteo requieren la autorización de Administración.'
         if permiso == 'inventario.ajuste' else None)
     minimo_anterior = insumo.minimo
     insumo.minimo = datos['minimo']
