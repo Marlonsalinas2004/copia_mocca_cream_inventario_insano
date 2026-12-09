@@ -32,6 +32,12 @@ DATABASES = {
 
 HELADERIA_CONFIGURACION_INICIAL_WEB = False
 STATIC_ROOT = BASE_DIR / 'staticfiles'
+# WhiteNoise sirve los archivos estáticos desde el mismo proceso de Django (sin Nginx).
+MIDDLEWARE = [MIDDLEWARE[0], 'whitenoise.middleware.WhiteNoiseMiddleware', *MIDDLEWARE[1:]]
+STORAGES = {
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage'},
+}
 SECURE_SSL_REDIRECT = True
 SECURE_HSTS_SECONDS = 3600
 SESSION_COOKIE_SECURE = True

@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: moccacream-caja
+    runtime: docker
+    plan: starter
+    region: oregon
+    autoDeploy: true
+    disk:
+      name: datos
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: HELADERIA_SECRET_KEY
+        generateValue: true
+      - key: HELADERIA_HOSTS
+        sync: false
+      - key: HELADERIA_DB
+        value: /var/data/moccacream.sqlite3
+      - key: HELADERIA_PROXY_HTTPS
+        value: "1"
+      - key: HELADERIA_FIRMA_CLAVE
+        sync: false
+      - key: HELADERIA_FIRMA_RUC
+        sync: false
