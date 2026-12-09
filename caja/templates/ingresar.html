@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#47291f">
-  <title>{% if inicial %}Configurar acceso{% else %}Ingresar{% endif %} | MoccaCream</title>
+  <title>{% if caja_sri_pruebas %}Caja de pruebas del SRI{% elif inicial %}Configurar acceso{% else %}Ingresar{% endif %} | MoccaCream</title>
   <link rel="icon" type="image/png" href="{% static 'caja/moccacream-icon.png' %}">
   <link rel="stylesheet" href="{% static 'caja/caja.css' %}?v=moccacream-crema">
   <link rel="stylesheet" href="{% static 'caja/acceso.css' %}?v=permisos-1">
@@ -42,7 +42,14 @@
   {% else %}
   <form method="post" action="{% url 'ingresar' %}" class="surface acceso-panel" novalidate>
     {% csrf_token %}
-    <div><h1>Ingresar</h1><p class="muted">Usa tu usuario y tu clave o PIN. Cada rol ve solo las áreas que puede usar.</p></div>
+    <div>
+      {% if caja_sri_pruebas %}
+        <h1>Caja de pruebas del SRI</h1>
+        <p class="notice">Vas a ingresar a una copia del inventario para emitir facturas de prueba.</p>
+      {% else %}
+        <h1>Ingresar</h1><p class="muted">Usa tu usuario y tu clave o PIN. Cada rol ve solo las áreas que puede usar.</p>
+      {% endif %}
+    </div>
     {% if aviso %}<p class="notice" role="status">{{ aviso }}</p>{% endif %}
     {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
     {% if siguiente %}<input type="hidden" name="siguiente" value="{{ siguiente }}">{% endif %}

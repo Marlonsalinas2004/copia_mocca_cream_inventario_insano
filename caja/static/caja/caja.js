@@ -1096,15 +1096,16 @@ async function cargarHistorial(pagina = 1) {
       const fila = elemento('tr');
       const folio = elemento('th', `#${venta.folio}`);
       folio.scope = 'row';
-      const enlace = elemento('a', 'Ver comprobante', 'secondary');
+      const enlace = elemento('a', venta.estado_sri ? 'Ver factura de prueba' : 'Ver comprobante', 'secondary');
       enlace.href = venta.ride;
       enlace.target = '_blank';
       enlace.rel = 'noopener';
       enlace.setAttribute('aria-label', `Ver comprobante ${venta.folio}`);
       const accion = elemento('td', '', 'table-action');
       accion.append(enlace);
+      const estado = venta.estado_sri ? `${venta.estado} · SRI: ${venta.estado_sri}` : venta.estado;
       fila.append(folio, elemento('td', fechaCorta.format(new Date(venta.fecha))), elemento('td', venta.pago),
-        elemento('td', venta.unidades), elemento('td', usd(venta.total)), elemento('td', venta.estado), accion);
+        elemento('td', venta.unidades), elemento('td', usd(venta.total)), elemento('td', estado), accion);
       return fila;
     });
     id('tabla-ventas').replaceChildren(...(filas.length ? filas : [filaMensaje(7, 'No hay ventas con los filtros seleccionados.')]));

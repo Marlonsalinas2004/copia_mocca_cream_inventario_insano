@@ -12,10 +12,12 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_http_methods
 
 from . import models as m
 from .finanzas import finanzas
+from .gestion_sri import panel_sri
 from .inventario import fraccion_invalida, mensaje_unidades, mover_stock
 from .recetas import panel_conteo, panel_recetas
 from .acceso import validar_clave, validar_pin
@@ -464,6 +466,7 @@ def panel_auditoria(request, ctx):
 @never_cache
 @require_http_methods(['GET', 'POST'])
 @requiere(*{permiso for _, _, permiso in SECCIONES})
+@sensitive_post_parameters('clave_certificado')
 def gestion(request):
     ctx = contexto(request)
     visibles = secciones_visibles(ctx)
@@ -529,6 +532,11 @@ def gestion(request):
                 autorizar_documento = int(request.POST['documento'])
     if seccion == 'auditoria':
         auditoria = panel_auditoria(request, ctx)
+    sri = None
+    if seccion == 'sri':
+        sri, respuesta = panel_sri(request, ctx)
+        if respuesta is not None:
+            return respuesta
     clientes = recetas = conteo = None
     paneles = {'clientes': panel_clientes, 'recetas': panel_recetas, 'conteo': panel_conteo}
     if seccion in paneles:
@@ -559,7 +567,7 @@ def gestion(request):
         'error': error, 'mensaje': request.GET.get('mensaje', ''), 'compra': compra, 'lineas': lineas, 'compras': compras,
         'ver_costos': ver_costos, 'auditoria': auditoria,
         'documentos': documentos, 'busqueda': busqueda, 'autorizar_documento': autorizar_documento, 'clientes': clientes,
-        'recetas': recetas, 'conteo': conteo})
+        'recetas': recetas, 'conteo': conteo, 'sri': sri})
 
 
 @never_cache

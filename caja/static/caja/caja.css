@@ -314,6 +314,7 @@ summary { width: fit-content; cursor: pointer; color: var(--brand); font-size: .
 .gestion-form .errorlist { color: #94273e; padding-inline-start: 1.15em; margin: .25em 0; font-size: .9rem; }
 .gestion-form .errorlist.nonfield, .gestion-form .form-span { grid-column: 1 / -1; }
 .gestion-form.compact-form { align-items: end; }
+.sri-clave { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .compra-lineas, .compra-linea { display: grid; gap: 8px; }
 .compra-lineas > button { justify-self: start; }
 .compra-linea { grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); align-items: end; border-block-end: 1px solid var(--line); padding-block: 6px; }

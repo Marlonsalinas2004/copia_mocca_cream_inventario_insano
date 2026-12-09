@@ -56,6 +56,8 @@ class FormularioIngreso(forms.Form):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['punto'].queryset = puntos_activos()
+        if settings.HELADERIA_CAJA_SRI_PRUEBAS:
+            self.fields['punto'].label_from_instance = lambda punto: f'{punto} · Pruebas SRI'
 
 
 class FormularioClave(forms.Form):

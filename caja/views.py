@@ -10,7 +10,7 @@ from django import forms
 from django.conf import settings
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Count, Exists, OuterRef, Sum
+from django.db.models import Count, Exists, OuterRef, Prefetch, Sum
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
@@ -31,6 +31,7 @@ from .permisos import (SECCIONES_GESTION, AutorizacionInvalida, SinPermiso, audi
                        ventas_visibles)
 from .ventas import (calcular_importes, confirmar_venta, exige_receta, identificador_valido, obtener_pedido, preparar_lineas,
                      receta_para)
+from .venta_sri import datos_ride_sri
 
 
 class FormularioProducto(forms.Form):
@@ -160,6 +161,8 @@ def caja(request):
     config = configuracion()
     config.negocio = str(ctx.empresa)
     config.terminal = ctx.punto.descripcion
+    if settings.HELADERIA_CAJA_SRI_PRUEBAS:
+        config.impresion_automatica = False
     metodos = medios_activos()
     if config.pago_predeterminado not in dict(metodos):
         config.pago_predeterminado = metodos[0][0]
@@ -331,11 +334,18 @@ def ajustes(request):
 
 def datos_venta(venta):
     pagos = list(venta.pagos.all())
+    estado_sri = ''
+    if settings.HELADERIA_CAJA_SRI_PRUEBAS:
+        facturas = getattr(venta, 'facturas_sri_pruebas', None)
+        if facturas is None:
+            facturas = venta.comprobantes.filter(sri_caja_pruebas=True)
+        factura = next(iter(facturas), None)
+        estado_sri = factura.estado_caja_sri if factura else ''
     return {
         'venta': venta.pk, 'folio': f'{venta.pk:06d}', 'total': venta.total_centavos,
         'pago': 'Combinado' if len(pagos) > 1 else pagos[0].forma.nombre if pagos else venta.get_metodo_pago_display(), 'fecha': timezone.localtime(venta.fecha).isoformat(),
         'recibido': venta.recibido_centavos, 'cambio': venta.cambio_centavos, 'estado': venta.get_estado_display(),
-        'ride': reverse('ride', args=[venta.token]),
+        'ride': reverse('ride', args=[venta.token]), 'estado_sri': estado_sri,
     }
 
 
@@ -379,6 +389,8 @@ def buscar_cliente(request):
     patron = PATRONES_IDENTIFICACION.get(tipo)
     if not patron or not re.fullmatch(patron, identificacion) or identificacion == '9999999999999':
         return error('Ingresa una identificación completa y válida.')
+    if settings.HELADERIA_CAJA_SRI_PRUEBAS:
+        return JsonResponse({'cliente': None})
     ahora = int(time.time())
     recientes = [marca for marca in request.session.get('consultas_cliente', []) if ahora - marca < VENTANA_CONSULTAS]
     if len(recientes) >= MAX_CONSULTAS_CLIENTE:
@@ -398,6 +410,9 @@ def buscar_cliente(request):
 def historial(request):
     ctx = contexto(request)
     ventas = ventas_visibles(ctx).exclude(estado=Venta.Estado.BORRADOR).prefetch_related('pagos__forma').order_by('-fecha', '-pk')
+    if settings.HELADERIA_CAJA_SRI_PRUEBAS:
+        ventas = ventas.prefetch_related(Prefetch('comprobantes', to_attr='facturas_sri_pruebas',
+            queryset=ComprobanteElectronico.objects.filter(sri_caja_pruebas=True).only('venta_id', 'estado_sri', 'sri_caja_pruebas')))
     hoy = ventas.filter(fecha__date=timezone.localdate(), estado=Venta.Estado.EMITIDA).aggregate(
         ventas=Count('pk'), total=Sum('total_centavos', default=0),
     )
@@ -433,6 +448,7 @@ def ride(request, token):
               for detalle in venta.detalles.order_by('id')]
     return render(request, 'ride.html', {
         'venta': venta, 'lineas': lineas, 'documento': comprobante, 'nota': nota, 'total': dinero(venta.total_centavos),
+        'sri': datos_ride_sri(request, comprobante),
         'subtotal_0': dinero(venta.subtotal_0), 'subtotal_iva': dinero(venta.subtotal_iva), 'iva': dinero(venta.iva),
         'descuento': dinero(venta.descuento), 'propina': dinero(venta.propina),
         'aviso_privacidad': venta.factura.aviso_privacidad or (configuracion().aviso_privacidad

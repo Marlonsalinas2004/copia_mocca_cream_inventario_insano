@@ -1,6 +1,7 @@
 from collections import Counter
 from decimal import Decimal
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
@@ -243,5 +244,10 @@ def confirmar_venta(request, token, metodo, pedido, cotizacion, datos, autorizan
         porcentaje = round(descuento * 100 / bruto, 1) if bruto else 0
         auditar('venta.descuento', f'Descuento de {porcentaje} % en la venta #{venta.pk:06d} (límite {config.descuento_maximo} %).',
                 ctx, autorizado_por=autoriza_descuento, venta=venta.pk, descuento=descuento, bruto=bruto)
-    emitir(venta)
+    if settings.HELADERIA_CAJA_SRI_PRUEBAS:
+        from .facturacion_caja import preparar_comprobante_caja
+
+        preparar_comprobante_caja(venta)
+    else:
+        emitir(venta)
     return venta

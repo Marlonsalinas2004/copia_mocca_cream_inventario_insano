@@ -143,3 +143,37 @@ python manage.py verificar_firma_sri --certificado /ruta/privada/firma.p12
 ```
 
 La consola pide la clave sin mostrarla. En el hosting, la ruta y la clave también se pueden configurar como secretos mediante `HELADERIA_FIRMA_P12` y `HELADERIA_FIRMA_CLAVE`. Guarda el certificado fuera del repositorio y de los directorios públicos.
+
+### Enviar una factura al ambiente de pruebas del SRI
+
+Con el RUC habilitado para **Factura** en **Pruebas**, el comando toma los datos fiscales del punto de emisión activo y prepara una venta ficticia de USD 1,00 a consumidor final para RIMPE Negocio Popular con IVA 0 %. La venta se construye en memoria y los XML firmados se guardan en `.sri-pruebas/`. Si tienes varios puntos activos, indica su ID con `--punto`.
+
+Desde el aplicativo, ingresa como Administración y abre **Gestión → Pruebas SRI**. Elige el archivo `.p12`, escribe su contraseña y pulsa **Enviar factura de prueba**. Tras la recepción, pulsa **Consultar autorización**. También puedes seleccionar una prueba anterior del mismo punto y descargar su XML firmado. La pantalla comparte los secuenciales con la consola. Para ingresar los datos del certificado desde otro equipo, sirve la app por HTTPS o configura el certificado y su clave en el servidor.
+
+También puedes preparar y enviar la factura desde la consola.
+
+```powershell
+.\.venv\Scripts\python.exe manage.py probar_factura_sri
+.\.venv\Scripts\python.exe manage.py probar_factura_sri --enviar --secuencial 1 --certificado "C:\ruta\firma.p12"
+```
+
+El comando valida con el XSD de factura 2.1.0 incluido, publicado por el SRI y obtenido de la [copia versionada del paquete](https://github.com/OsirisRoman/sri-ecuador-go/tree/v0.2.0/esquema/xsd). El esquema XMLDSig es del W3C y conserva sus avisos originales. Para usar otra copia del [portal del SRI](https://www.sri.gob.ec/facturacion-electronica), agrega `--xsd "C:\ruta\factura_V2.1.0.xsd"` y mantén ambos esquemas en la misma carpeta. El comando admite la leyenda de Negocio Popular indicada en el anexo 22, incluso si la copia del XSD solo enumera la leyenda general de RIMPE.
+
+Tras recibir `RECIBIDA`, el comando consulta la autorización y muestra el resultado. Si sigue pendiente o se interrumpe la conexión, copia la clave de acceso impresa y usa `python manage.py probar_factura_sri --consultar CLAVE`. Usa un secuencial de pruebas nuevo cuando generes otra factura y conserva los XML para recuperar sus claves.
+
+### Probar la facturación desde el punto de venta
+
+Prepara una copia de SQLite llamada `moccacream-sri-pruebas.sqlite3` en la raíz del proyecto. Conserva esta copia entre ensayos para que la caja mantenga su numeración y sus facturas pendientes.
+
+```powershell
+.\.venv\Scripts\python.exe manage.py migrate --settings=caja.settings_pruebas_sri
+.\.venv\Scripts\python.exe manage.py runserver 127.0.0.1:8001 --settings=caja.settings_pruebas_sri
+```
+
+En la caja de pruebas, usa las existencias de la copia y datos de comprador de ensayo. Configura `HELADERIA_FIRMA_P12` con la ruta privada al certificado y `HELADERIA_FIRMA_CLAVE` con su contraseña para que el servidor cargue y verifique la firma al iniciar. Si hay más de un emisor activo, indica cuál con `HELADERIA_FIRMA_RUC`. También puedes activar la firma manualmente desde **Gestión → Pruebas SRI → Firma automática de cobros**.
+
+Para desplegar esta caja de certificación en un hosting, usa `DJANGO_SETTINGS_MODULE=caja.settings_certificacion_host` y apunta `HELADERIA_DB` a una copia en el volumen persistente. Aplica los pasos de despliegue HTTPS y guarda el certificado y su contraseña en los secretos del hosting. Inicia la aplicación WSGI con un solo proceso de trabajo y sin precargarla en el proceso principal. El servidor conserva la clave privada en memoria y los reinicios vuelven a cargarla desde la configuración.
+
+Al cobrar, la caja registra la factura pendiente y la envía desde ese servidor. Las consultas y los reintentos usan la misma clave de acceso.
+
+El historial muestra el estado de la factura. Desde el comprobante puedes descargar el XML firmado y, cuando esté autorizado, el RIDE en PDF. Si la firma automática está desactivada, Administración puede firmar y enviar desde el comprobante. Los cobros de ensayo usan secuenciales desde `001000000`.

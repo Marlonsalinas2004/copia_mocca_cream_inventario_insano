@@ -1,0 +1,91 @@
+{% if caja_sri_pruebas and not sri.aviso %}
+  <section class="surface gestion-box" id="firma-automatica">
+    <div class="section-head"><div><h2>Firma automática de cobros</h2>
+    </div></div>
+    {% if sri.aviso_firma %}<p class="notice" role="status">{{ sri.aviso_firma }}</p>{% endif %}
+    {% if sri.firma_automatica %}
+      <form method="post" action="{% url 'gestionar_firma_automatica' %}" class="form-actions">
+        {% csrf_token %}
+        <p>Firma automática activa</p>
+        <button type="submit" name="accion" value="detener" class="secondary">{% if sri.firma_configurada %}Desactivar hasta reiniciar{% else %}Desactivar firma automática{% endif %}</button>
+      </form>
+    {% elif sri.permite_envio %}
+      {% if sri.error_firma_arranque %}<p class="notice error" role="alert">{{ sri.error_firma_arranque }}</p>{% endif %}
+      {% if not sri.firma_configurada %}<p>Activa la firma una vez por arranque del servidor para firmar y enviar los próximos cobros de prueba.</p>{% endif %}
+      <form method="post" enctype="multipart/form-data" action="{% url 'gestionar_firma_automatica' %}" class="gestion-form">
+        {% csrf_token %}
+        {{ sri.formulario_firma.as_div }}
+        <div class="form-span"><button type="submit" name="accion" value="activar" class="primary">Activar firma automática</button></div>
+      </form>
+    {% else %}
+      <p class="notice">Abre la caja de pruebas en la computadora del servidor o mediante HTTPS para activar la firma.</p>
+    {% endif %}
+  </section>
+{% endif %}
+
+<section class="surface gestion-box">
+  <div class="section-head">
+    <div>
+      <h2>Facturación electrónica de prueba</h2>
+      <p>Ambiente de Pruebas del SRI · Punto {{ ctx.local.codigo }}-{{ ctx.punto.codigo }}</p>
+    </div>
+  </div>
+  {% if sri.aviso %}
+    <p class="notice" role="status">{{ sri.aviso }}</p>
+  {% else %}
+    {% if sri.permite_envio %}
+      <p>Envía una factura ficticia de USD 1,00 a consumidor final. La prueba se guarda por separado del historial de ventas.</p>
+      <form method="post" enctype="multipart/form-data" action="?seccion=sri" class="gestion-form">
+        {% csrf_token %}
+        <input type="hidden" name="accion" value="enviar">
+        {{ sri.formulario.as_div }}
+        <div class="form-span gestion-form-acciones">
+          <button type="submit" class="primary">Enviar factura de prueba</button>
+        </div>
+      </form>
+    {% else %}
+      <p class="notice" role="status">Abre HeladeriaApp en esta computadora o mediante HTTPS para ingresar la firma electrónica.</p>
+    {% endif %}
+  {% endif %}
+</section>
+
+{% if not sri.aviso %}
+  <section class="surface gestion-box" id="resultado-sri">
+    <h2>Autorización del SRI</h2>
+    {% if sri.error %}<p class="notice error" role="alert">{{ sri.error }}</p>{% endif %}
+    {% if sri.mensaje %}<p class="notice" role="status">{{ sri.mensaje }}</p>{% endif %}
+    {% if sri.registro and sri.clave_acceso %}
+      <p><strong>Factura {{ sri.registro.secuencial }}</strong> · {{ sri.resultado.estado }}</p>
+      {% if sri.resultado.fecha %}<p>Fecha de autorización: {{ sri.resultado.fecha }}</p>{% endif %}
+      {% if sri.resultado.numero %}<p>Número de autorización: <span class="sri-clave">{{ sri.resultado.numero }}</span></p>
+      {% else %}<p>Clave de acceso: <span class="sri-clave">{{ sri.clave_acceso }}</span></p>{% endif %}
+      {% if sri.resultado.mensajes %}
+        <ul>{% for mensaje in sri.resultado.mensajes %}<li>{{ mensaje }}</li>{% endfor %}</ul>
+      {% endif %}
+      <div class="form-actions">
+        <form method="post" action="?seccion=sri&amp;prueba={{ sri.registro.secuencial }}#resultado-sri">
+          {% csrf_token %}
+          <input type="hidden" name="accion" value="consultar">
+          <input type="hidden" name="secuencial" value="{{ sri.registro.secuencial }}">
+          <button type="submit" class="primary">Consultar autorización</button>
+        </form>
+        <a class="secondary" href="{% url 'xml_prueba_sri' sri.registro.secuencial %}">Descargar XML firmado</a>
+      </div>
+    {% elif not sri.error %}
+      <p class="muted">Las facturas de prueba aparecerán aquí después de firmarlas.</p>
+    {% endif %}
+  </section>
+
+  {% if sri.pagina.object_list %}
+    <section class="surface gestion-box">
+      <h2>Facturas de prueba guardadas</h2>
+      <div class="form-actions">
+        {% for registro in sri.pagina %}
+          <a class="secondary" href="?seccion=sri&amp;prueba={{ registro.secuencial }}#resultado-sri"
+            {% if sri.registro.secuencial == registro.secuencial %}aria-current="true"{% endif %}>{{ registro.secuencial }}</a>
+        {% endfor %}
+      </div>
+      {% include '_paginacion.html' with pagina=sri.pagina %}
+    </section>
+  {% endif %}
+{% endif %}

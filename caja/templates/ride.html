@@ -22,10 +22,16 @@
     td small { display: block; color: #6b5549; }
     th:last-child, td:last-child { text-align: right; white-space: nowrap; }
     .total, .fila { display: flex; justify-content: space-between; gap: 8px; }
+    .sri-importes h2 { margin: 0 0 5px; font-size: 14px; }
+    .sri-importes .fila > :last-child, .sri-importes .total > :last-child { white-space: nowrap; }
     .total { font-weight: 750; font-size: 18px; }
     .aviso-validez { margin-top: 12px; font-weight: 750; }
     .aviso { font-size: 11px; line-height: 1.4; color: #6b5549; text-align: justify; }
     .acciones { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 14px; }
+    .sri-clave { overflow-wrap: anywhere; }
+    .sri-controles label { display: block; margin-top: 8px; }
+    .sri-controles input { width: 100%; }
+    .sri-controles button { margin-top: 8px; }
     button, a { padding: 8px 12px; border-radius: 8px; font: inherit; font-weight: 650; }
     button { border: 1px solid #a64010; background: #a64010; color: white; cursor: pointer; }
     button:disabled { opacity: .55; }
@@ -38,7 +44,7 @@
       .receipt-logo { width: 52mm; filter: grayscale(1) brightness(1.2) contrast(4) invert(1); }
       header p, td small, .aviso { color: black; }
       .aviso { font-size: 7.5pt; }
-      .acciones, #estado { display: none; }
+      .acciones, .sri-controles, #estado { display: none; }
     }
   </style>
 </head>
@@ -49,20 +55,64 @@
     <p>{{ venta.factura.terminal }}</p>
     <p>{{ documento.titulo|default:'Comprobante interno' }}</p>
   </header>
+  {% if sri %}
+  <section aria-label="Datos del emisor">
+    <p><strong>{{ sri.razonSocial }}</strong></p>
+    <p>RUC {{ sri.ruc }}</p>
+    {% if sri.dirMatriz == sri.dirEstablecimiento %}<p>Matriz y establecimiento: {{ sri.dirMatriz }}</p>
+    {% else %}<p>Matriz: {{ sri.dirMatriz }}</p><p>Establecimiento: {{ sri.dirEstablecimiento }}</p>{% endif %}
+    <p>Obligado a llevar contabilidad: {{ sri.obligadoContabilidad }}</p>
+    {% if sri.contribuyenteRimpe %}<p>{{ sri.contribuyenteRimpe }}</p>{% endif %}
+  </section>
+  <section aria-label="Autorización electrónica">
+    <p><strong>SRI · PRUEBAS · {{ documento.estado_caja_sri }}</strong></p>
+    <p class="sri-clave">{% if documento.numero_autorizacion == documento.clave_acceso %}Clave de acceso y autorización{% else %}Clave de acceso{% endif %}: {{ documento.clave_acceso }}</p>
+    {% if documento.numero_autorizacion and documento.numero_autorizacion != documento.clave_acceso %}<p class="sri-clave">N.º de autorización: {{ documento.numero_autorizacion }}</p>{% endif %}
+    {% if documento.fecha_autorizacion %}<p>Fecha de autorización: {{ documento.fecha_autorizacion|date:'d/m/Y H:i:s' }}</p>{% endif %}
+  </section>
+  {% endif %}
   <section aria-label="Información de la venta">
     <p><strong>Comprobante #{{ venta.pk|stringformat:'06d' }}</strong></p>
     <p>{{ venta.fecha|date:'d/m/Y H:i' }} · Ecuador</p>
-    {% if documento %}<p>N.º {{ documento.numero }}</p>{% endif %}
+    {% if sri %}<p>N.º {{ sri.numero }}</p>{% elif documento %}<p>N.º {{ documento.numero }}</p>{% endif %}
     {% if documento.tipo == '04' %}<p>Comprobante original {{ documento.original.numero }}</p><p>Motivo {{ documento.motivo }}</p>{% elif venta.estado == 'anulada' %}<p><strong>Venta anulada</strong></p>{% endif %}
     <p><strong>{{ venta.comprador.nombre|default:'Consumidor final' }}</strong></p>
     {% if venta.comprador.tipo != '07' and venta.comprador.identificacion %}<p>Identificación {{ venta.comprador.identificacion }}</p>{% endif %}
     {% if venta.comprador.direccion %}<p>{{ venta.comprador.direccion }}</p>{% endif %}
   </section>
   <section aria-label="Detalle">
+    {% if sri %}
+    <table><thead><tr><th scope="col">Cant.</th><th scope="col">Producto</th><th scope="col">P. unit.</th><th scope="col">Importe</th></tr></thead><tbody>
+      {% for codigo, nombre, cantidad, precio, descuento_linea, importe in sri.detalles %}
+      <tr><td>{{ cantidad }}</td><td>{{ nombre }}<small>{{ codigo }}{% if descuento_linea != '0,00' %} · Descuento ${{ descuento_linea }}{% endif %}</small></td><td>${{ precio }}</td><td>${{ importe }}</td></tr>
+      {% endfor %}
+    </tbody></table>
+    {% else %}
     <table><thead><tr><th scope="col">Cant.</th><th scope="col">Producto</th><th scope="col">Importe</th></tr></thead><tbody>
       {% for cantidad, nombre, toppings, importe in lineas %}<tr><td>{{ cantidad }}</td><td>{{ nombre }}{% for topping in toppings %}<small>+ {{ topping.nombre }}</small>{% endfor %}</td><td>${{ importe }}</td></tr>{% endfor %}
     </tbody></table>
+    {% endif %}
   </section>
+  {% if sri %}
+  <section class="sri-importes" aria-label="Totales de la factura">
+    <h2>Totales de la factura</h2>
+    {% for etiqueta, valor in sri.totales %}<p class="fila"><span>{{ etiqueta }}</span><span>${{ valor }}</span></p>{% endfor %}
+    <p class="total"><span>Total a pagar (USD)</span><span>${{ sri.importeTotal }}</span></p>
+  </section>
+  <section class="sri-importes" aria-label="Forma de pago">
+    <h2>Forma de pago</h2>
+    {% for forma, valor in sri.pagos %}
+      <p>{{ forma }}</p>
+      <p class="fila"><span>Valor pagado</span><span>${{ valor }}</span></p>
+    {% endfor %}
+    {% for forma, valor, referencia in pagos %}{% if referencia %}<p>Referencia: {{ referencia }}</p>{% endif %}{% endfor %}
+    {% if recibido != None %}
+      <p class="fila"><span>Efectivo entregado</span><span>${{ recibido }}</span></p>
+      <p class="fila"><span>Cambio a devolver</span><span>${{ cambio }}</span></p>
+    {% endif %}
+    <p class="aviso-validez">SIN VALIDEZ TRIBUTARIA</p>
+  </section>
+  {% else %}
   <section aria-label="Totales">
     {% if venta.subtotal_0 %}<p class="fila"><span>Base 0 %</span><span>${{ subtotal_0 }}</span></p>{% endif %}
     {% if venta.subtotal_iva %}<p class="fila"><span>Base gravada</span><span>${{ subtotal_iva }}</span></p>{% endif %}
@@ -74,16 +124,51 @@
     {% if recibido != None %}<p class="fila"><span>Efectivo recibido</span><span>${{ recibido }}</span></p><p class="fila"><span>Cambio</span><span>${{ cambio }}</span></p>{% endif %}
     <p class="aviso-validez">SIN VALIDEZ TRIBUTARIA</p>
   </section>
+  {% endif %}
   {% if aviso_privacidad %}<section aria-label="Aviso de privacidad"><p class="aviso">{{ aviso_privacidad }}</p></section>{% endif %}
+  {% if sri %}
+  <section class="sri-controles" aria-label="Acciones de facturación de prueba">
+    {% if sri.error %}<p role="alert">{{ sri.error }}</p>{% endif %}
+    {% if documento.mensajes_sri %}<p role="status">{{ documento.mensajes_sri|linebreaksbr }}</p>{% endif %}
+    {% if documento.sri_firmado %}
+      <div class="acciones">
+        {% if documento.estado_sri == 'autorizado' %}<a href="{% url 'pdf_venta_sri' venta.token %}">Descargar RIDE (PDF)</a>{% endif %}
+        <a href="{% url 'xml_venta_sri' venta.token %}">Descargar XML firmado</a>
+      </div>
+    {% endif %}
+    {% if sri.en_cola %}
+      <p role="status">Firma y autorización en proceso automático.</p>
+      <div class="acciones"><a href="{% url 'ride' venta.token %}">Actualizar estado</a></div>
+    {% elif 'sri.pruebas' in permisos and documento.estado_sri != 'autorizado' %}
+      {% if documento.sri_firmado or sri.permite_firma %}
+      <form method="post" enctype="multipart/form-data" action="{% url 'procesar_venta_sri' venta.token %}">
+        {% csrf_token %}
+        {% if not documento.sri_firmado %}
+          {{ sri.formulario.as_div }}
+          <button type="submit" name="accion" value="enviar">Firmar y enviar al SRI</button>
+        {% else %}
+          <button type="submit" name="accion" value="consultar">Consultar autorización</button>
+          {% if documento.estado_sri == 'pendiente' %}<button type="submit" name="accion" value="enviar">Reintentar envío</button>{% endif %}
+        {% endif %}
+      </form>
+      {% else %}
+        <p>Abre esta factura en la computadora del servidor o mediante HTTPS para ingresar el certificado.</p>
+      {% endif %}
+    {% elif not documento.sri_firmado %}<p>Administración debe firmar y enviar esta factura.</p>{% endif %}
+  </section>
+  {% endif %}
 </main>
-<form class="acciones" method="post" action="{% url 'imprimir' venta.token %}">
+<form id="form-imprimir" class="acciones" method="post" action="{% url 'imprimir' venta.token %}">
   {% csrf_token %}
   <a href="{% url 'caja' %}#historial">Volver al historial</a>
-  <button type="submit">Imprimir copia</button>
+  <button type="submit">{% if sri %}Imprimir factura de prueba{% else %}Imprimir copia{% endif %}</button>
 </form>
 <p id="estado" role="status"></p>
 <script>
-  const formulario = document.querySelector('form');
+  {% if sri.en_cola %}
+  const actualizarSRI = setInterval(() => { if (!document.hidden) { clearInterval(actualizarSRI); location.reload(); } }, 8000);
+  {% endif %}
+  const formulario = document.getElementById('form-imprimir');
   formulario.addEventListener('submit', async evento => {
     evento.preventDefault();
     const boton = formulario.querySelector('button');

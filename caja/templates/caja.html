@@ -39,6 +39,7 @@
       <div class="top-meta"><span class="fecha" id="fecha-actual"></span>{% include '_sesion.html' with compacta=True %}</div>
     </header>
     <noscript><p class="notice error">Activa JavaScript para usar la caja.</p></noscript>
+    {% if caja_sri_pruebas %}<p class="notice">Caja de pruebas del SRI · Copia del inventario. Usa datos de comprador de prueba.</p>{% endif %}
 
     <section class="pos" id="module-venta" aria-label="Punto de venta">
       <div class="catalogo">
@@ -240,7 +241,7 @@
 {{ insumos|json_script:'insumos-json' }}
 {{ config_json|json_script:'config-json' }}
 {{ permisos_lista|json_script:'permisos-json' }}
-<script defer src="{% static 'caja/caja.js' %}?v=estado-productos-1"></script>
+<script defer src="{% static 'caja/caja.js' %}?v=caja-sri-1"></script>
 <script defer src="{% static 'caja/tablet.js' %}"></script>
 </body>
 </html>

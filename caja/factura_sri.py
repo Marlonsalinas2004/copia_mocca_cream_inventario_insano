@@ -9,10 +9,23 @@ AMBIENTE_PRUEBAS = '1'
 EMISION_NORMAL = '1'
 CODIGO_FACTURA = '01'
 LEYENDA_RIMPE = 'CONTRIBUYENTE NEGOCIO POPULAR - RÉGIMEN RIMPE'
+XSD = 'http://www.w3.org/2001/XMLSchema'
 
 
 class ErrorFacturaSRI(ValueError):
     pass
+
+
+def cargar_esquema_factura(ruta):
+    parser = etree.XMLParser(resolve_entities=False, no_network=True)
+    esquema = etree.parse(str(ruta), parser=parser)
+    patron = esquema.find(
+        "./xs:simpleType[@name='contribuyenteRimpe']/xs:restriction/xs:pattern", namespaces={'xs': XSD},
+    )
+    # El XSD anterior solo admite la leyenda general. El anexo 22 del SRI exige esta otra para Negocio Popular.
+    if patron is not None and patron.get('value') == 'CONTRIBUYENTE RÉGIMEN RIMPE':
+        patron.set('value', f'CONTRIBUYENTE RÉGIMEN RIMPE|{LEYENDA_RIMPE}')
+    return etree.XMLSchema(esquema)
 
 
 def clave_acceso(punto, fecha, secuencial, codigo_numerico):

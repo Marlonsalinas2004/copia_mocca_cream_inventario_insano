@@ -27,6 +27,7 @@ PERMISOS = {
     'caja.cierre_dia': 'Registrar el cierre diario',
     'reportes.ver': 'Ver los reportes de ventas del local',
     'comprobantes.ver': 'Consultar comprobantes electrónicos y su XML',
+    'sri.pruebas': 'Enviar y consultar facturas en el ambiente de pruebas del SRI',
     'comprobante.anular': 'Anular facturas con nota de crédito',
     'inventario.ver': 'Consultar existencias y movimientos de inventario',
     'inventario.mover': 'Crear insumos, registrar reposiciones y cambiar mínimos',
@@ -55,7 +56,8 @@ PERMISOS_POR_ROL = {
 SECCIONES_GESTION = [('organizacion', 'Organización', 'organizacion.gestionar'), ('catalogos', 'Catálogos', 'catalogos.gestionar'),
                      ('recetas', 'Recetas y medidas', 'productos.editar'), ('conteo', 'Conteo de inventario', 'inventario.mover'),
                      ('compras', 'Compras', 'compras.registrar'),
-                     ('documentos', 'Comprobantes', 'comprobantes.ver'), ('clientes', 'Clientes', 'clientes.ver'),
+                     ('documentos', 'Comprobantes', 'comprobantes.ver'), ('sri', 'Pruebas SRI', 'sri.pruebas'),
+                     ('clientes', 'Clientes', 'clientes.ver'),
                      ('auditoria', 'Auditoría', 'auditoria.ver')]
 
 # Acciones sensibles que un operador sin el permiso puede completar si otra persona con ese permiso
@@ -277,4 +279,5 @@ def contexto_plantillas(request):
     from django.conf import settings
     ctx = getattr(request, 'ctx', None)
     return {'permisos': permisos_de(ctx.operador) if ctx else frozenset(), 'sesion_ctx': ctx,
+            'caja_sri_pruebas': settings.HELADERIA_CAJA_SRI_PRUEBAS,
             'inactividad_minutos': settings.HELADERIA_INACTIVIDAD_MINUTOS}

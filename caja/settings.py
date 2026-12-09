@@ -18,6 +18,7 @@ SESSION_EXPIRE_AT_BROWSER_CLOSE = True
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = 'Lax'
 HELADERIA_CONFIGURACION_INICIAL_WEB = True
+HELADERIA_CAJA_SRI_PRUEBAS = False
 # Minutos sin actividad antes de cerrar la sesión del operador. 0 (predeterminado) = sin límite por inactividad.
 HELADERIA_INACTIVIDAD_MINUTOS = int(os.environ.get('HELADERIA_INACTIVIDAD_MINUTOS', '0'))
 TEMPLATES = [{'BACKEND': 'django.template.backends.django.DjangoTemplates', 'APP_DIRS': True,

@@ -1,2 +1,3 @@
 *.pdf binary
 *.webp binary
+caja/esquemas_sri/*.xsd -text -whitespace

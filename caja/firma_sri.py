@@ -23,9 +23,15 @@ class ErrorFirma(ValueError):
 
 def cargar_certificado(ruta, clave):
     try:
-        privada, certificado, _ = load_key_and_certificates(Path(ruta).read_bytes(), clave.encode('utf-8'))
+        contenido = Path(ruta).read_bytes()
     except OSError as exc:
         raise ErrorFirma('No se pudo leer el archivo del certificado.') from exc
+    return abrir_pkcs12(contenido, clave)
+
+
+def abrir_pkcs12(contenido, clave):
+    try:
+        privada, certificado, _ = load_key_and_certificates(contenido, clave.encode('utf-8'))
     except ValueError as exc:
         raise ErrorFirma('No se pudo abrir el PKCS#12. Revisa el archivo y su clave.') from exc
     if not isinstance(privada, rsa.RSAPrivateKey) or certificado is None:

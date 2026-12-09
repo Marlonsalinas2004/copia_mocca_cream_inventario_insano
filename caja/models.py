@@ -554,12 +554,19 @@ class DetalleOpcion(models.Model):
     cantidad_consumida = models.DecimalField(max_digits=12, decimal_places=3, default=0)
 
 
+PRIMER_SECUENCIAL_CAJA_SRI = 1_000_000
+
+
 class ComprobanteElectronico(models.Model):
     class Tipo(models.TextChoices):
         FACTURA = '01', 'Factura'
         NOTA = '04', 'Nota de crédito'
 
     INTERNO = 'interno'
+    PENDIENTE = 'pendiente'
+    RECIBIDO = 'enviado'
+    AUTORIZADO = 'autorizado'
+    RECHAZADO = 'rechazado'
     clase_estado = [(INTERNO, 'Registro interno'), ('pendiente', 'Pendiente'), ('enviado', 'Enviado en demo'),
                     ('autorizado', 'Autorizado en demo'), ('rechazado', 'Rechazado en demo')]
     venta = models.ForeignKey(Venta, related_name='comprobantes', on_delete=models.PROTECT)
@@ -578,6 +585,11 @@ class ComprobanteElectronico(models.Model):
     intentos = models.PositiveSmallIntegerField(default=0)
     mensajes_sri = models.TextField(blank=True)
     enviado_correo = models.BooleanField(default=False)
+    sri_caja_pruebas = models.BooleanField(default=False)
+    sri_firmado = models.BooleanField(default=False)
+    sri_reserva_hasta = models.DateTimeField(null=True, blank=True)
+    sri_automatico = models.BooleanField(default=False)
+    sri_proximo_intento = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [
@@ -600,8 +612,17 @@ class ComprobanteElectronico(models.Model):
         return f'{self.get_tipo_display()} de prueba'
 
     @property
+    def estado_caja_sri(self):
+        return {
+            self.PENDIENTE: 'Pendiente',
+            self.RECIBIDO: 'Recibida por el SRI',
+            self.AUTORIZADO: 'Autorizada',
+            self.RECHAZADO: 'Rechazada',
+        }.get(self.estado_sri, '') if self.sri_caja_pruebas else ''
+
+    @property
     def admite_anulacion(self):
-        return self.tipo == self.Tipo.FACTURA and self.estado_sri in (self.INTERNO, 'autorizado')
+        return not self.sri_caja_pruebas and self.tipo == self.Tipo.FACTURA and self.estado_sri in (self.INTERNO, self.AUTORIZADO)
 
 
 class RegistroAuditoriaQuerySet(models.QuerySet):

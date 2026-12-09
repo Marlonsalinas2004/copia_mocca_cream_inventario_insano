@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import acceso, finanzas, gestion, inventario, views
+from . import acceso, finanzas, gestion, gestion_sri, inventario, venta_sri, views
 
 
 urlpatterns = [
@@ -22,6 +22,11 @@ urlpatterns = [
     path('ajustes/respaldo-anterior/', views.descargar_respaldo_anterior, name='respaldo_anterior'),
     path('gestion/', gestion.gestion, name='gestion'),
     path('gestion/comprobantes/<int:pk>/xml/', gestion.xml_demo, name='xml_demo'),
+    path('gestion/sri-pruebas/<int:secuencial>/xml/', gestion_sri.descargar_xml_prueba, name='xml_prueba_sri'),
+    path('gestion/sri-pruebas/firma/', gestion_sri.gestionar_firma_automatica, name='gestionar_firma_automatica'),
     path('ride/<uuid:token>/', views.ride, name='ride'),
+    path('ride/<uuid:token>/sri/', venta_sri.procesar_venta_sri, name='procesar_venta_sri'),
+    path('ride/<uuid:token>/sri/xml/', venta_sri.descargar_xml_venta_sri, name='xml_venta_sri'),
+    path('ride/<uuid:token>/sri/pdf/', venta_sri.descargar_ride_pdf, name='pdf_venta_sri'),
     path('ride/<uuid:token>/imprimir/', views.imprimir, name='imprimir'),
 ]

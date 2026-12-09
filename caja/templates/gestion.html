@@ -28,7 +28,7 @@
   <nav class="gestion-areas" aria-label="Áreas de gestión">
     {% for codigo, etiqueta in secciones %}
       <a class="gestion-area" href="?seccion={{ codigo }}" {% if seccion == codigo %}aria-current="page"{% endif %}>
-        <span class="gestion-area-icono"><svg aria-hidden="true"><use href="#i-{% if codigo == 'organizacion' %}gestion{% elif codigo == 'catalogos' %}grid{% elif codigo == 'compras' %}inventario{% elif codigo == 'pedidos' %}bolsa{% elif codigo == 'documentos' %}recibo{% elif codigo == 'clientes' %}clientes{% else %}auditoria{% endif %}"/></svg></span>
+        <span class="gestion-area-icono"><svg aria-hidden="true"><use href="#i-{% if codigo == 'organizacion' %}gestion{% elif codigo == 'catalogos' %}grid{% elif codigo == 'compras' %}inventario{% elif codigo == 'pedidos' %}bolsa{% elif codigo == 'documentos' or codigo == 'sri' %}recibo{% elif codigo == 'clientes' %}clientes{% else %}auditoria{% endif %}"/></svg></span>
         <span>{{ etiqueta }}</span>
       </a>
     {% endfor %}
@@ -97,6 +97,7 @@
 
   {% if seccion == 'recetas' %}{% include '_recetas.html' %}{% endif %}
   {% if seccion == 'conteo' %}{% include '_conteo.html' %}{% endif %}
+  {% if seccion == 'sri' %}{% include '_sri_pruebas.html' %}{% endif %}
 
   {% if seccion == 'clientes' %}
   {% if clientes.cliente %}{% with c=clientes.cliente %}
