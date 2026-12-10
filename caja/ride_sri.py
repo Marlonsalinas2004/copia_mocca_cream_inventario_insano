@@ -5,6 +5,7 @@ from .servicio_sri import leer_xml
 
 FORMAS_PAGO_RIDE = {
     '01': 'Sin utilización del sistema financiero (efectivo)',
+    '16': 'Tarjeta de débito',
     '19': 'Tarjeta de crédito',
     '20': 'Otros con utilización del sistema financiero',
 }

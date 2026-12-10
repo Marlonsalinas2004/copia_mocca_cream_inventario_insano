@@ -45,7 +45,7 @@ def datos_formulario(respuesta):
 class MedidasEstimadasTest(TestCase):
     def test_menu_trae_tamanos_empaques_y_recetas_estimadas(self):
         capuchino = Producto.objects.get(codigo='MC-CAPUCHINO')
-        regular, mediano = (capuchino.variantes.get(nombre=n) for n in ('Regular', 'Mediano'))
+        regular, mediano = (capuchino.variantes.get(nombre=n) for n in ('Personal', 'Mediano'))
         self.assertEqual((regular.tamano.capacidad_ml, mediano.tamano.capacidad_ml), (240, 355))
         self.assertFalse(regular.receta_confirmada)
         leche = lambda variante: variante.receta.get(insumo__nombre='Leche entera').cantidad
@@ -64,11 +64,11 @@ class VentaConInventarioTest(TestCase):
         self.cajero = cliente('cajero', R.CAJA)
         self.admin = cliente('admin')
         self.capuchino = Producto.objects.get(codigo='MC-CAPUCHINO')
-        self.regular = self.capuchino.variantes.get(nombre='Regular')
+        self.regular = self.capuchino.variantes.get(nombre='Personal')
 
     def vender(self, cantidad=1):
         pedido = [{'producto': self.capuchino.pk, 'variante': self.regular.pk, 'cantidad': cantidad}]
-        datos = {'token': str(uuid4()), 'pago': 'efectivo', 'pedido': pedido, 'total': 320 * cantidad}
+        datos = {'token': str(uuid4()), 'pago': 'efectivo', 'pedido': pedido, 'total': 230 * cantidad}
         return self.cajero.post('/cobrar/', json.dumps(datos), content_type='application/json', **JSON)
 
     def contar(self, cliente_http, filas, **extra):
@@ -104,6 +104,28 @@ class VentaConInventarioTest(TestCase):
         Configuracion.objects.update_or_create(pk=1, defaults={'exigir_receta': False})
         self.assertEqual(self.vender().status_code, 200)
 
+    def test_modo_simple_vende_sin_stock_ni_receta_y_no_toca_el_inventario(self):
+        Configuracion.objects.update_or_create(pk=1, defaults={'exigir_receta': False})
+        self.assertEqual(self.vender(3).status_code, 200)
+        self.assertFalse(MovimientoInventario.objects.exists())
+        self.assertFalse(StockLocal.objects.filter(cantidad__lt=0).exists())
+
+    def test_activar_el_control_avisa_lo_pendiente_y_vuelve_a_validar_stock(self):
+        Configuracion.objects.update_or_create(pk=1, defaults={'exigir_receta': False})
+        self.regular.receta.all().delete()
+        ajustes = {'negocio': 'MoccaCream', 'terminal': 'Caja principal', 'pago_predeterminado': 'efectivo',
+                   'descuento_maximo': 10, 'exigir_receta': True}
+        respuesta = self.admin.post('/ajustes/', json.dumps(ajustes), content_type='application/json', **JSON)
+        self.assertEqual(respuesta.status_code, 200)
+        pendientes = respuesta.json()['pendientes']
+        self.assertIn('Capuchino · Personal', pendientes['sin_receta'])
+        self.assertIn('Vaso térmico 8 oz', pendientes['sin_stock'])
+        mediano = self.capuchino.variantes.get(nombre='Mediano')
+        pedido = [{'producto': self.capuchino.pk, 'variante': mediano.pk, 'cantidad': 1}]
+        datos = {'token': str(uuid4()), 'pago': 'efectivo', 'pedido': pedido, 'total': mediano.precio_centavos}
+        venta = self.cajero.post('/cobrar/', json.dumps(datos), content_type='application/json', **JSON)
+        self.assertIn('No hay inventario suficiente', venta.json()['error'])
+
     def test_conteo_inicial_y_posterior_reservados_a_administracion(self):
         self.assertEqual(self.contar(self.cajero, {'Hielo': ('1', '')}).status_code, 403)
         self.assertEqual(self.contar(self.admin, {'Hielo': ('1', '')}).status_code, 302)
@@ -132,7 +154,7 @@ class EditorRecetasTest(TestCase):
         self.assertContains(self.admin.get('/gestion/?seccion=recetas&filtro=estimadas'), 'Capuchino')
 
     def test_guardar_receta_confirmada_de_un_tamano(self):
-        regular = self.capuchino.variantes.get(nombre='Regular')
+        regular = self.capuchino.variantes.get(nombre='Personal')
         datos = datos_formulario(self.admin.get(self.ruta))
         leche = Insumo.objects.get(nombre='Leche entera')
         fila = next(clave for clave, valor in datos.items()
@@ -146,7 +168,7 @@ class EditorRecetasTest(TestCase):
         self.assertTrue(RegistroAuditoria.objects.filter(accion='receta.editar').exists())
 
     def test_insumo_repetido_no_se_guarda(self):
-        regular = self.capuchino.variantes.get(nombre='Regular')
+        regular = self.capuchino.variantes.get(nombre='Personal')
         datos = datos_formulario(self.admin.get(self.ruta))
         leche = Insumo.objects.get(nombre='Leche entera')
         total = int(datos[f'r{regular.pk}-TOTAL_FORMS'])
@@ -155,7 +177,7 @@ class EditorRecetasTest(TestCase):
         self.assertContains(self.admin.post(self.ruta, datos), 'aparece dos veces')
 
     def test_escalar_desde_un_tamano_medido(self):
-        regular, grande = (self.capuchino.variantes.get(nombre=n) for n in ('Regular', 'Grande'))
+        regular, grande = (self.capuchino.variantes.get(nombre=n) for n in ('Personal', 'Grande'))
         regular.receta.filter(insumo__nombre='Leche entera').update(cantidad=200)
         self.assertEqual(self.admin.post(self.ruta, {'accion': 'escalar', 'origen': regular.pk}).status_code, 302)
         # 200 ml × 475 / 240 = 395,8 → 396 ml; el café (en gramos) también se escala.
@@ -163,9 +185,9 @@ class EditorRecetasTest(TestCase):
         self.assertFalse(Variante.objects.get(pk=grande.pk).receta_confirmada)
 
     def test_editar_capacidad_y_empaque_de_un_tamano(self):
-        tamano = Tamano.objects.get(linea='caliente', nombre='Regular')
+        tamano = Tamano.objects.get(linea='caliente', nombre='Personal')
         sorbete = Insumo.objects.get(nombre='Sorbete')
-        datos = {'accion': 'tamano', 'linea': 'caliente', 'nombre': 'Regular', 'capacidad_ml': '250', 'onzas': '8.5',
+        datos = {'accion': 'tamano', 'linea': 'caliente', 'nombre': 'Personal', 'capacidad_ml': '250', 'onzas': '8.5',
                  'orden': 0, 'medida_confirmada': 'on', 'e-TOTAL_FORMS': 1, 'e-INITIAL_FORMS': 0,
                  'e-MIN_NUM_FORMS': 0, 'e-MAX_NUM_FORMS': 30, 'e-0-insumo': sorbete.pk, 'e-0-cantidad': '1'}
         respuesta = self.admin.post(f'/gestion/?seccion=recetas&vista=tamanos&tamano={tamano.pk}', datos)
@@ -184,8 +206,8 @@ class UnidadesEnterasTest(TestCase):
         self.vaso = Insumo.objects.get(nombre='Vaso térmico 8 oz')
 
     def test_empaque_y_receta_rechazan_decimales_en_unidades(self):
-        tamano = Tamano.objects.get(linea='caliente', nombre='Regular')
-        datos = {'accion': 'tamano', 'linea': 'caliente', 'nombre': 'Regular', 'capacidad_ml': '240', 'onzas': '8', 'orden': 0,
+        tamano = Tamano.objects.get(linea='caliente', nombre='Personal')
+        datos = {'accion': 'tamano', 'linea': 'caliente', 'nombre': 'Personal', 'capacidad_ml': '240', 'onzas': '8', 'orden': 0,
                  'e-TOTAL_FORMS': 1, 'e-INITIAL_FORMS': 0, 'e-MIN_NUM_FORMS': 0, 'e-MAX_NUM_FORMS': 30,
                  'e-0-insumo': self.vaso.pk, 'e-0-cantidad': '1.5'}
         self.assertContains(self.admin.post(f'/gestion/?seccion=recetas&vista=tamanos&tamano={tamano.pk}', datos),
@@ -194,7 +216,7 @@ class UnidadesEnterasTest(TestCase):
         capuchino = Producto.objects.get(codigo='MC-CAPUCHINO')
         ruta = f'/gestion/?seccion=recetas&producto={capuchino.pk}'
         datos = datos_formulario(self.admin.get(ruta))
-        regular = capuchino.variantes.get(nombre='Regular')
+        regular = capuchino.variantes.get(nombre='Personal')
         total = int(datos[f'r{regular.pk}-TOTAL_FORMS'])
         datos[f'r{regular.pk}-{total - 1}-insumo'] = Insumo.objects.get(nombre='Sorbete').pk
         datos[f'r{regular.pk}-{total - 1}-cantidad'] = '0.5'
@@ -218,7 +240,7 @@ class UnidadesEnterasTest(TestCase):
 class ListaEmpaquesTest(TestCase):
     def test_tamanos_solo_ofrecen_empaques(self):
         admin = cliente('admin')
-        tamano = Tamano.objects.get(linea='fria', nombre='Regular')
+        tamano = Tamano.objects.get(linea='fria', nombre='Personal')
         respuesta = admin.get(f'/gestion/?seccion=recetas&vista=tamanos&tamano={tamano.pk}')
         opciones = respuesta.context['recetas']['empaque'].forms[0].fields['insumo'].queryset
         self.assertIn(Insumo.objects.get(nombre='Sorbete'), opciones)
@@ -230,7 +252,7 @@ class PreciosEnDolaresTest(TestCase):
         admin = cliente('admin')
         variante = Variante.objects.get(producto__codigo='MC-CAPUCHINO', nombre='Mediano')
         ruta = f'/gestion/?seccion=catalogos&recurso=variantes&editar={variante.pk}'
-        self.assertContains(admin.get(ruta), 'value="3.60"')
+        self.assertContains(admin.get(ruta), 'value="3.20"')
         datos = {'accion': 'catalogo', 'producto': variante.producto_id, 'nombre': 'Mediano', 'tamano': variante.tamano_id,
                  'precio_centavos': '3.75', 'porcion_base': '0', 'max_sabores': 0, 'toppings_incluidos': 0, 'activo': 'on'}
         self.assertEqual(admin.post(ruta, datos).status_code, 302)

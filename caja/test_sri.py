@@ -15,8 +15,9 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase
 from django.utils import timezone as django_timezone
 
-from caja.apoyo_pruebas import ingresar, preparar_caja_prueba, preparar_operador
-from caja.models import ComprobanteElectronico, Empresa, FormaPago, Local, Operador, PuntoEmision, StockLocal, Venta
+from caja.apoyo_pruebas import CLAVE, ingresar, preparar_caja_prueba, preparar_operador
+from caja.models import (ComprobanteElectronico, Empresa, FormaPago, Local, Operador, PuntoEmision, RegistroAuditoria,
+                         StockLocal, Venta)
 
 
 def certificado_sintetico():
@@ -107,6 +108,15 @@ class FacturaPruebasSRITest(TestCase):
               patch('caja.firma_automatica.Thread'),
               patch('caja.facturacion_caja.enviar_factura', return_value=ResultadoSRI('RECIBIDA')) as enviar,
               patch('caja.facturacion_caja.consultar_factura') as consultar):
+            activacion = self.client.post('/gestion/sri-pruebas/firma/', {'accion': 'activar',
+                'certificado': SimpleUploadedFile('prueba.p12', certificado_sintetico()),
+                'clave_certificado': 'clave-sintetica'}, secure=True, follow=True)
+            self.assertContains(activacion, 'Firma automática activa')
+            desactivar = lambda **datos: self.client.post('/gestion/sri-pruebas/firma/', {'accion': 'detener', **datos}, secure=True, follow=True)
+            self.assertContains(desactivar(), 'Clave incorrecta')
+            self.assertContains(desactivar(clave_confirmacion='mala'), 'Firma automática activa')
+            self.assertContains(desactivar(clave_confirmacion=CLAVE), 'Firma automática desactivada')
+            self.assertTrue(RegistroAuditoria.objects.filter(accion='sri.firma_desactivada').exists())
             activacion = self.client.post('/gestion/sri-pruebas/firma/', {'accion': 'activar',
                 'certificado': SimpleUploadedFile('prueba.p12', certificado_sintetico()),
                 'clave_certificado': 'clave-sintetica'}, secure=True, follow=True)

@@ -22,3 +22,14 @@ services:
         sync: false
       - key: HELADERIA_FIRMA_RUC
         sync: false
+      # Correo saliente para recuperar claves (por ejemplo Gmail: smtp.gmail.com, 587 y una contraseña de aplicación).
+      - key: HELADERIA_CORREO_HOST
+        sync: false
+      - key: HELADERIA_CORREO_PUERTO
+        value: "587"
+      - key: HELADERIA_CORREO_USUARIO
+        sync: false
+      - key: HELADERIA_CORREO_CLAVE
+        sync: false
+      - key: HELADERIA_CORREO_REMITENTE
+        sync: false

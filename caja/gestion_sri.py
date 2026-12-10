@@ -14,7 +14,7 @@ from django.conf import settings
 from .firma_automatica import activar_firma, detener_firma, error_firma_arranque, firma_activa
 from .models import PRIMER_SECUENCIAL_CAJA_SRI
 from .operaciones import contexto
-from .permisos import auditar, requiere
+from .permisos import CredencialBloqueada, auditar, requiere, verificar_credencial
 
 
 class FormularioFirmaSRI(forms.Form):
@@ -168,7 +168,7 @@ def firma_configurada_servidor():
 @never_cache
 @require_POST
 @requiere('sri.pruebas')
-@sensitive_post_parameters('clave_certificado')
+@sensitive_post_parameters('clave_certificado', 'clave_confirmacion')
 def gestionar_firma_automatica(request):
     if not settings.HELADERIA_CAJA_SRI_PRUEBAS:
         raise Http404
@@ -177,8 +177,18 @@ def gestionar_firma_automatica(request):
     ctx = contexto(request)
     accion = request.POST.get('accion')
     if accion == 'detener':
-        detener_firma(ctx.empresa.pk, ctx.empresa.ruc)
-        aviso = 'Firma automática desactivada.'
+        # Desactivarla deja las facturas pendientes sin enviar al SRI: se confirma siempre con la clave de quien lo hace.
+        try:
+            confirmada = verificar_credencial(ctx.operador, request.POST.get('clave_confirmacion', ''),
+                                              punto=ctx.punto, ip=ctx.ip, motivo='desactivar firma')
+        except CredencialBloqueada as exc:
+            confirmada, aviso = False, str(exc)
+        else:
+            aviso = 'Clave incorrecta. La firma automática sigue activa.'
+        if confirmada:
+            detener_firma(ctx.empresa.pk, ctx.empresa.ruc)
+            auditar('sri.firma_desactivada', 'Firma automática desactivada: las facturas quedan pendientes hasta reactivarla.', ctx)
+            aviso = 'Firma automática desactivada. Las facturas nuevas quedan pendientes hasta reactivarla o reiniciar.'
     elif accion != 'activar' or not permite_firma(request) or not ctx.empresa.ruc:
         aviso = 'Para activar la firma, configura el RUC y abre la caja de pruebas en esta computadora o mediante HTTPS.'
     else:

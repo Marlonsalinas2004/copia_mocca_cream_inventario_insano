@@ -18,6 +18,19 @@ SESSION_EXPIRE_AT_BROWSER_CLOSE = True
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = 'Lax'
 HELADERIA_CONFIGURACION_INICIAL_WEB = True
+
+# Correo saliente (recuperación de claves). Sin servidor configurado, los correos se muestran en la consola.
+EMAIL_HOST = os.environ.get('HELADERIA_CORREO_HOST', '')
+EMAIL_PORT = int(os.environ.get('HELADERIA_CORREO_PUERTO', '587'))
+EMAIL_HOST_USER = os.environ.get('HELADERIA_CORREO_USUARIO', '')
+EMAIL_HOST_PASSWORD = os.environ.get('HELADERIA_CORREO_CLAVE', '')
+EMAIL_USE_TLS = EMAIL_PORT == 587
+EMAIL_USE_SSL = EMAIL_PORT == 465
+EMAIL_TIMEOUT = 15
+DEFAULT_FROM_EMAIL = os.environ.get('HELADERIA_CORREO_REMITENTE', '') or EMAIL_HOST_USER or 'MoccaCream <no-responder@localhost>'
+EMAIL_BACKEND = ('django.core.mail.backends.smtp.EmailBackend' if EMAIL_HOST
+                 else 'django.core.mail.backends.console.EmailBackend')
+HELADERIA_CORREO_ACTIVO = bool(EMAIL_HOST)
 HELADERIA_CAJA_SRI_PRUEBAS = False
 # Minutos sin actividad antes de cerrar la sesión del operador. 0 (predeterminado) = sin límite por inactividad.
 HELADERIA_INACTIVIDAD_MINUTOS = int(os.environ.get('HELADERIA_INACTIVIDAD_MINUTOS', '0'))

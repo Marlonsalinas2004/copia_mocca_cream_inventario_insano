@@ -15,7 +15,7 @@ CLAVE_OPERADOR = 'operador_id'
 CLAVE_PUNTO = 'punto_id'
 CLAVE_VERSION = 'version_sesion'
 CLAVE_ACTIVIDAD = 'ultima_actividad'
-RUTAS_LIBRES = ('/ingresar/', '/static/', '/favicon.ico')
+RUTAS_LIBRES = ('/ingresar/', '/recuperar/', '/static/', '/favicon.ico')
 RUTAS_CAMBIO_CLAVE = ('/clave/', '/salir/')
 
 
@@ -57,6 +57,7 @@ MENSAJES_SALIDA = {
     'inactividad': 'Tu sesión se cerró por inactividad.',
     'revocada': 'Tu sesión terminó porque cambiaron tus datos de acceso.',
     'punto': 'El punto de emisión ya no está disponible para tu usuario.',
+    'recuperada': 'Tu clave se actualizó. Ingresa con la clave nueva.',
 }
 
 

@@ -4,12 +4,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+from django.utils import timezone
 from django.test import Client, TestCase, override_settings
 from django.urls import URLPattern, reverse
 
 from . import urls
 from .apoyo_pruebas import CLAVE, PIN, ingresar, preparar_caja_prueba, preparar_operador
-from .models import (Cliente, ComprobanteElectronico, Insumo, MovimientoInventario, Operador, Producto, Proveedor, RegistroAuditoria,
+from .models import (Cliente, ComprobanteElectronico, Configuracion, Insumo, MovimientoInventario, Operador, Producto, Proveedor, RegistroAuditoria,
                      SesionCaja, StockLocal, Variante, Venta)
 from .permisos import AUTORIZABLES, PERMISOS, PERMISOS_POR_ROL
 
@@ -41,7 +42,7 @@ class SinSesionTest(TestCase):
         self.assertFalse(Variante.objects.filter(receta_confirmada=True).exists())
 
     def test_todas_las_rutas_exigen_sesion(self):
-        libres = {'ingresar'}
+        libres = {'ingresar', 'recuperar_clave', 'restablecer_clave'}  # Públicas a propósito: recuperación de clave.
         argumentos = {'int': 1, 'uuid': uuid4()}
         for patron in urls.urlpatterns:
             if not isinstance(patron, URLPattern) or patron.name in libres:
@@ -293,7 +294,7 @@ class AlcanceYAutorizacionTest(TestCase):
         doc = ComprobanteElectronico.objects.get(venta_id=venta_id, tipo='01')
         return cliente.post('/gestion/?seccion=documentos', {'accion': 'anular', 'documento': doc.pk, 'motivo': 'Error', **extra})
 
-    def test_anulacion_con_separacion_de_funciones(self):
+    def test_anulacion_la_hace_administracion_o_caja_con_su_autorizacion(self):
         venta = cobrar(self.cajero).json()['venta']
         self.assertContains(self.anular(self.cajero, venta), 'requiere la autorización')
         self.assertEqual(Venta.objects.get(pk=venta).estado, 'emitida')
@@ -302,9 +303,26 @@ class AlcanceYAutorizacionTest(TestCase):
         self.assertEqual(registro.autorizado_por.usuario, 'admin')
 
         propia = cobrar(self.admin).json()['venta']
-        self.assertContains(self.anular(self.admin, propia), 'no puede darla quien registró la venta')
-        preparar_operador('admin2', R.ADMIN)
-        self.assertEqual(self.anular(self.admin, propia, autoriza_usuario='admin2', autoriza_clave=CLAVE).status_code, 302)
+        self.assertEqual(self.anular(self.admin, propia).status_code, 302)
+        self.assertEqual(Venta.objects.get(pk=propia).estado, 'anulada')
+
+    def test_factura_electronica_se_anula_primero_en_el_sri(self):
+        venta = cobrar(self.cajero).json()['venta']
+        doc = ComprobanteElectronico.objects.get(venta_id=venta, tipo='01')
+        ComprobanteElectronico.objects.filter(pk=doc.pk).update(sri_caja_pruebas=True, estado_sri='pendiente')
+        autoriza = {'autoriza_usuario': 'admin', 'autoriza_clave': PIN}
+        self.assertNotEqual(self.anular(self.cajero, venta, **autoriza).status_code, 302)
+        ComprobanteElectronico.objects.filter(pk=doc.pk).update(estado_sri='autorizado')
+        self.assertContains(self.anular(self.cajero, venta, **autoriza), 'SRI en línea')
+        self.assertEqual(Venta.objects.get(pk=venta).estado, 'emitida')
+        sin_fecha = self.anular(self.cajero, venta, anulada_sri='on', **autoriza)
+        self.assertContains(sin_fecha, 'fecha en que quedó anulada')
+        hoy = timezone.localdate().isoformat()
+        respuesta = self.anular(self.cajero, venta, anulada_sri='on', fecha_anulacion_sri=hoy, referencia_sri='SOL-123', **autoriza)
+        self.assertEqual(respuesta.status_code, 302)
+        self.assertEqual(Venta.objects.get(pk=venta).estado, 'anulada')
+        detalle = RegistroAuditoria.objects.get(accion='comprobante.anular').datos
+        self.assertEqual((detalle['fecha_anulacion_sri'], detalle['referencia_sri']), (hoy, 'SOL-123'))
 
     def test_reposicion_y_merma_reservadas_a_administracion(self):
         insumo = Insumo.objects.get(nombre='Insumo de prueba')
@@ -381,6 +399,21 @@ class ClientesTest(TestCase):
         self.assertEqual(ficha, {'tipo': '05', 'nombre': 'Ana Pérez', 'correo': 'ana@ejemplo.ec',
                                  'direccion': 'Av. Amazonas', 'telefono': '0991234567'})
         self.assertTrue(RegistroAuditoria.objects.filter(accion='cliente.consulta').exists())
+
+    def test_autocompleta_tambien_en_modo_certificacion_sri(self):
+        cobrar(self.cajero, comprador=self.comprador())
+        with self.settings(HELADERIA_CAJA_SRI_PRUEBAS=True):
+            ficha = self.buscar(self.cajero, '1712345678').json()['cliente']
+        self.assertEqual(ficha['nombre'], 'Ana Pérez')
+
+    def test_consumidor_final_hasta_50_dolares(self):
+        Configuracion.objects.update_or_create(pk=1, defaults={'exigir_receta': False})
+        grande = {'pedido': {'1': 34}, 'total': 5100}
+        respuesta = cobrar(self.cajero, **grande)
+        self.assertEqual(respuesta.status_code, 409)
+        self.assertIn('consumidor final', respuesta.json()['error'])
+        self.assertEqual(cobrar(self.cajero, comprador=self.comprador(), **grande).status_code, 200)
+        self.assertEqual(cobrar(self.cajero, pedido={'1': 33}, total=4950).status_code, 200)
 
     def test_campo_vacio_no_borra_el_dato_guardado_y_una_correccion_lo_actualiza(self):
         cobrar(self.cajero, comprador=self.comprador(correo='ana@ejemplo.ec', telefono='0991234567'))

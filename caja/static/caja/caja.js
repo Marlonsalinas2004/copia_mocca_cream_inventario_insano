@@ -9,6 +9,8 @@ const panelOrden = id('orden-dialogo');
 const orden = id('orden');
 const ordenDesplegable = matchMedia('(orientation: landscape), (max-width: 920px)');
 const medios = [...cobro.querySelectorAll('[name=pago]')];
+// Los pagos con tarjeta (crédito o débito) exigen el número de autorización del voucher.
+const TARJETAS = ['tarjeta', 'debito'];
 const config = JSON.parse(id('config-json').textContent);
 const numero = new Intl.NumberFormat('es-EC', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fechaCorta = new Intl.DateTimeFormat('es-EC', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'America/Guayaquil' });
@@ -252,11 +254,13 @@ function descontarReceta(saldos, linea, cantidad) {
 
 function restantesPedido() {
   const saldos = new Map();
+  if (!config.exigir_receta) return saldos;
   for (const linea of pedido.values()) descontarReceta(saldos, linea, linea.cantidad);
   return saldos;
 }
 
 function hayStock(linea, saldos = restantesPedido()) {
+  if (!config.exigir_receta) return true;
   if (varianteLinea(linea)?.sin_receta) return false;
   const prueba = new Map(saldos);
   descontarReceta(prueba, linea, 1);
@@ -393,7 +397,9 @@ function valoresCobro() {
   const importesValidos = descuento !== null && descuento <= subtotal && propina !== null;
   const total = intento?.total ?? (importesValidos ? subtotal - descuento + propina : subtotal);
   // Cada venta se cobra con un solo medio de pago: el negocio no divide pagos.
-  const pagos = [{ forma: medioActual(), valor: total, referencia: id('pago-referencia').value }];
+  const tarjeta = TARJETAS.includes(medioActual());
+  const referencia = tarjeta ? id('tarjeta-autorizacion').value.trim().toUpperCase() : id('pago-referencia').value;
+  const pagos = [{ forma: medioActual(), valor: total, referencia }];
   const efectivo = pagos.find(pago => pago.forma === 'efectivo')?.valor;
   const textoRecibido = id('recibido').value.trim();
   const recibido = efectivo == null ? null : textoRecibido ? centavos(textoRecibido) : efectivo;
@@ -482,7 +488,15 @@ function renderizarPago() {
   const avisoCaja = id('caja-cerrada');
   avisoCaja.hidden = !cajaCerrada;
   avisoCaja.querySelector('span').textContent = app.dataset.cajaEstado === 'pendiente' ? 'Cierra el turno anterior antes de cobrar hoy.' : 'La caja está cerrada.';
-  id('referencia-simple').hidden = medioActual() === 'efectivo';
+  const conTarjeta = TARJETAS.includes(medioActual());
+  id('referencia-simple').hidden = medioActual() === 'efectivo' || conTarjeta;
+  id('tarjeta-campo').hidden = !conTarjeta;
+  id('tarjeta-ayuda').hidden = !conTarjeta;
+  const autorizacion = id('tarjeta-autorizacion');
+  autorizacion.disabled = bloqueado || !conTarjeta;
+  autorizacion.required = conTarjeta;
+  const autorizacionValida = !conTarjeta || /^[A-Z0-9]{4,12}$/.test(autorizacion.value.trim().toUpperCase());
+  autorizacion.setCustomValidity(autorizacionValida ? '' : 'Ingresa de 4 a 12 letras o números, sin espacios.');
   id('efectivo').hidden = efectivo == null || !pedido.size;
   for (const medio of medios) medio.disabled = bloqueado;
   for (const entrada of id('pago-opciones').querySelectorAll('input')) entrada.disabled = bloqueado;
@@ -510,7 +524,10 @@ function renderizarPago() {
   id('total').textContent = usd(total);
   id('ver-orden').querySelector('strong').textContent = usd(total);
   id('stock-pedido-aviso').hidden = !stockAgotado;
-  botonCobrar.disabled = cobroEnCurso || !pedido.size || stockAgotado || (!intento && (cajaCerrada || !efectivoValido || !importesValidos));
+  // El SRI no admite facturas a consumidor final por más de 50 USD.
+  const excedeFinal = !intento && !conDatos && total > 5000;
+  id('limite-consumidor-final').hidden = !excedeFinal;
+  botonCobrar.disabled = cobroEnCurso || !pedido.size || stockAgotado || excedeFinal || (!intento && !autorizacionValida) || (!intento && (cajaCerrada || !efectivoValido || !importesValidos));
   botonCobrar.querySelector('span').textContent = cobroEnCurso ? 'Registrando venta…' : intento ? 'Reintentar el mismo cobro' : 'Registrar cobro';
 }
 
@@ -1152,12 +1169,24 @@ formularioAjustes.addEventListener('submit', async evento => {
     renderizarPago();
     refrescarCatalogo().catch(() => {});
     aviso(id('ajustes-estado'), 'Ajustes guardados.');
+    mostrarPendientes(config.pendientes);
+    delete config.pendientes;
   } catch (fallo) {
     aviso(id('ajustes-estado'), [400, 403].includes(fallo.status) ? fallo.message : 'No se pudieron guardar los ajustes. Intenta de nuevo.', 'error');
   } finally {
     guardar.disabled = false;
   }
 });
+
+// Al activar el control de inventario se listan los productos que quedarían sin poder venderse.
+function mostrarPendientes(pendientes) {
+  const nota = id('pendientes-control');
+  const partes = [];
+  const lista = nombres => nombres.slice(0, 8).join(', ') + (nombres.length > 8 ? ` y ${nombres.length - 8} más` : '');
+  if (pendientes?.sin_receta.length) partes.push(`Sin receta (no se podrán vender): ${lista(pendientes.sin_receta)}.`);
+  if (pendientes?.sin_stock.length) partes.push(`Insumos sin stock (bloquean las ventas que los usan): ${lista(pendientes.sin_stock)}.`);
+  aviso(nota, partes.join(' '), 'error');
+}
 
 const titulos = { venta: 'Punto de venta', productos: 'Productos', inventario: 'Inventario', historial: 'Historial', ajustes: 'Ajustes' };
 // Solo se puede abrir un módulo si el menú lo muestra, y el menú se arma según los permisos del rol.

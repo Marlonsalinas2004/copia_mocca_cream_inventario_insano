@@ -4,7 +4,8 @@ from django.utils import timezone
 
 class MetodoPago(models.TextChoices):
     EFECTIVO = 'efectivo', 'Efectivo'
-    TARJETA = 'tarjeta', 'Tarjeta'
+    TARJETA = 'tarjeta', 'Tarjeta de crédito'
+    DEBITO = 'debito', 'Tarjeta de débito'
     TRANSFERENCIA = 'transferencia', 'Transferencia'
 
 
@@ -254,6 +255,7 @@ class Operador(models.Model):
     local = models.ForeignKey(Local, null=True, blank=True, on_delete=models.PROTECT)
     usuario = models.CharField(max_length=50, unique=True)
     nombre = models.CharField(max_length=80)
+    correo = models.EmailField(blank=True, help_text='Para recuperar la clave desde la pantalla de ingreso.')
     clave_hash = models.CharField(max_length=128, blank=True, editable=False)
     rol = models.CharField(max_length=10, choices=Rol.choices, default=Rol.CAJA)
     activo = models.BooleanField(default=True)
@@ -622,7 +624,9 @@ class ComprobanteElectronico(models.Model):
 
     @property
     def admite_anulacion(self):
-        return not self.sri_caja_pruebas and self.tipo == self.Tipo.FACTURA and self.estado_sri in (self.INTERNO, self.AUTORIZADO)
+        # Una factura electrónica solo se anula aquí ya autorizada: antes se anula en SRI en línea (ver anular_venta).
+        estados = (self.AUTORIZADO,) if self.sri_caja_pruebas else (self.INTERNO, self.AUTORIZADO)
+        return self.tipo == self.Tipo.FACTURA and self.estado_sri in estados
 
 
 class RegistroAuditoriaQuerySet(models.QuerySet):

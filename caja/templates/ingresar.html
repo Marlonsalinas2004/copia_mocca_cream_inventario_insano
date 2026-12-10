@@ -57,7 +57,7 @@
     <label>{{ campo.label }}{{ campo }}{% for error in campo.errors %}<span class="campo-error">{{ error }}</span>{% endfor %}</label>
     {% endfor %}
     <div class="form-actions"><button class="primary" type="submit">Entrar</button></div>
-    <p class="muted">¿Olvidaste tu clave? Pide a Administración que te asigne una temporal.</p>
+    <p class="muted"><a href="{% url 'recuperar_clave' %}">¿Olvidaste tu clave?</a> Te enviamos un enlace a tu correo. Si no tienes correo registrado, pide a Administración una clave temporal.</p>
   </form>
   {% endif %}
 </main>

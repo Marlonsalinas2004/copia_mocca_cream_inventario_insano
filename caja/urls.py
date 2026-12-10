@@ -1,12 +1,14 @@
 from django.urls import path
 
-from . import acceso, finanzas, gestion, gestion_sri, inventario, venta_sri, views
+from . import acceso, finanzas, gestion, gestion_sri, inventario, recuperacion, venta_sri, views
 
 
 urlpatterns = [
     path('ingresar/', acceso.ingresar, name='ingresar'),
     path('salir/', acceso.salir, name='salir'),
     path('clave/', acceso.cambiar_clave, name='cambiar_clave'),
+    path('recuperar/', recuperacion.solicitar, name='recuperar_clave'),
+    path('recuperar/<str:token>/', recuperacion.restablecer, name='restablecer_clave'),
     path('sesion/', acceso.pulso_sesion, name='pulso_sesion'),
     path('', views.caja, name='caja'),
     path('cobrar/', views.cobrar, name='cobrar'),

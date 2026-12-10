@@ -1,0 +1,49 @@
+{% load static %}<!doctype html>
+<html lang="es-EC">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#47291f">
+  <meta name="referrer" content="no-referrer">
+  <title>Recuperar clave | MoccaCream</title>
+  <link rel="icon" type="image/png" href="{% static 'caja/moccacream-icon.png' %}">
+  <link rel="stylesheet" href="{% static 'caja/caja.css' %}?v=moccacream-crema">
+  <link rel="stylesheet" href="{% static 'caja/acceso.css' %}?v=permisos-1">
+</head>
+<body>
+<main class="acceso">
+  <div class="acceso-marca"><img src="{% static 'caja/moccacream-logo.png' %}" width="180" height="60" alt="MoccaCream"></div>
+  {% if paso == 'invalido' %}
+  <section class="surface acceso-panel" role="alert">
+    <h1>El enlace ya no es válido</h1>
+    <p class="muted">Los enlaces de recuperación vencen a los 30 minutos y sirven una sola vez. Solicita uno nuevo.</p>
+    <div class="form-actions"><a class="primary" href="{% url 'recuperar_clave' %}">Solicitar otro enlace</a><a class="secondary" href="{% url 'ingresar' %}">Volver al ingreso</a></div>
+  </section>
+  {% elif paso == 'restablecer' %}
+  <form method="post" class="surface acceso-panel" novalidate>
+    {% csrf_token %}
+    <div><h1>Crea una clave nueva</h1><p class="muted">Para <strong>{{ operador.nombre }}</strong> (usuario <strong>{{ operador.usuario }}</strong>). Al guardarla se cierran tus sesiones abiertas en otros equipos.</p></div>
+    {% for campo in form %}
+    <label>{{ campo.label }}{{ campo }}{% if campo.help_text %}<small class="muted">{{ campo.help_text }}</small>{% endif %}{% for error in campo.errors %}<span class="campo-error">{{ error }}</span>{% endfor %}</label>
+    {% endfor %}
+    <div class="form-actions"><button class="primary" type="submit">Guardar clave nueva</button></div>
+  </form>
+  {% else %}
+  <form method="post" class="surface acceso-panel" novalidate>
+    {% csrf_token %}
+    <div><h1>Recuperar clave</h1><p class="muted">Escribe tu usuario. Si tienes un correo registrado, te enviaremos un enlace para crear una clave nueva.</p></div>
+    {% if aviso %}<p class="notice" role="status">{{ aviso }}</p>{% endif %}
+    {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+    {% if not error or form.is_bound %}
+    {% for campo in form %}
+    <label>{{ campo.label }}{{ campo }}{% for error in campo.errors %}<span class="campo-error">{{ error }}</span>{% endfor %}</label>
+    {% endfor %}
+    <div class="form-actions"><button class="primary" type="submit">Enviar enlace</button><a class="secondary" href="{% url 'ingresar' %}">Volver al ingreso</a></div>
+    {% else %}
+    <div class="form-actions"><a class="secondary" href="{% url 'ingresar' %}">Volver al ingreso</a></div>
+    {% endif %}
+  </form>
+  {% endif %}
+</main>
+</body>
+</html>

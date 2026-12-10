@@ -7,7 +7,11 @@
       <form method="post" action="{% url 'gestionar_firma_automatica' %}" class="form-actions">
         {% csrf_token %}
         <p>Firma automática activa</p>
-        <button type="submit" name="accion" value="detener" class="secondary">{% if sri.firma_configurada %}Desactivar hasta reiniciar{% else %}Desactivar firma automática{% endif %}</button>
+        <details><summary>{% if sri.firma_configurada %}Desactivar hasta reiniciar{% else %}Desactivar firma automática{% endif %}</summary>
+          <p class="muted">Mientras esté desactivada, las facturas no se firman ni se envían al SRI: quedan pendientes. Confirma con tu clave.</p>
+          <label>Tu clave o PIN<input type="password" name="clave_confirmacion" maxlength="128" autocomplete="current-password" required></label>
+          <button type="submit" name="accion" value="detener" class="secondary">Confirmar y desactivar</button>
+        </details>
       </form>
     {% elif sri.permite_envio %}
       {% if sri.error_firma_arranque %}<p class="notice error" role="alert">{{ sri.error_firma_arranque }}</p>{% endif %}

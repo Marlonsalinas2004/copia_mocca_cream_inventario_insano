@@ -70,6 +70,7 @@
           <p class="notice error" id="caja-cerrada" {% if caja_abierta %}hidden{% endif %}><span>{% if estado_caja == 'pendiente' %}Cierra el turno anterior antes de cobrar hoy.{% else %}La caja está cerrada.{% endif %}</span> <a href="{% url 'finanzas' %}">Ir a Finanzas</a></p>
           <fieldset class="cobro-campos" id="comprador-fields"><legend>Comprador</legend>
             <label><span class="sr-only">Tipo de comprador</span><select id="comprador-modo"><option value="final">Consumidor final</option><option value="datos">Con datos del cliente</option></select></label>
+            <p class="notice error" id="limite-consumidor-final" hidden>Las ventas de más de $50,00 no se pueden facturar a consumidor final. Elige «Con datos del cliente».</p>
             <div class="cobro-campos comprador-datos" id="comprador-datos" hidden>
               <label>Identificación<select id="comprador-tipo" disabled>{% for tipo in tipos_id %}<option value="{{ tipo.codigo_sri }}" {% if tipo.codigo_sri == '05' %}selected{% endif %}>{{ tipo.nombre }}</option>{% endfor %}</select></label>
               <label>Número de identificación<input id="comprador-identificacion" maxlength="20" autocomplete="off" disabled aria-describedby="comprador-estado"></label>
@@ -86,6 +87,8 @@
               <label><input type="radio" name="pago" value="{{ codigo }}" {% if config.pago_predeterminado == codigo %}checked{% endif %}><span><svg aria-hidden="true"><use href="{% if codigo == 'efectivo' or codigo == 'transferencia' %}#i-{{ codigo }}{% else %}#i-tarjeta{% endif %}"/></svg>{{ etiqueta }}</span></label>
               {% endfor %}
             </div>
+            <label id="tarjeta-campo" hidden>N.º de autorización del voucher<input type="text" id="tarjeta-autorizacion" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Ej.: 045821" aria-describedby="tarjeta-ayuda"></label>
+            <p id="tarjeta-ayuda" class="cash-message" hidden>Copia el número de autorización o aprobación impreso en el voucher del datáfono.</p>
           </fieldset>
           <details class="ajustes-cobro" id="pago-opciones"><summary>Referencia, descuento y propina</summary>
             <div class="cobro-campos comprador-datos">
@@ -155,8 +158,11 @@
         <h3>Controles</h3>
         <label>Descuento máximo sin autorización (%)<input name="descuento_maximo" type="number" min="0" max="100" step="1" value="{{ config.descuento_maximo }}" required></label>
         <p class="muted">Un descuento mayor necesita el usuario y la clave o PIN de una persona de Administración.</p>
-        <label class="checkbox"><input name="exigir_receta" type="checkbox" {% if config.exigir_receta %}checked{% endif %}><span>Vender solo productos con receta e inventario suficiente</span></label>
-        <p class="muted">Recomendado. Si lo desactivas, los productos sin receta se venden sin descontar inventario.</p>
+        <label class="checkbox"><input name="exigir_receta" type="checkbox" {% if config.exigir_receta %}checked{% endif %}><span>Controlar inventario con recetas</span></label>
+        <p class="muted"><strong>Activado:</strong> cada venta descuenta ingredientes y envases según la receta, y no se vende si falta receta o stock.
+          <strong>Desactivado (modo simple):</strong> se vende todo producto activo con precio, sin validar ni descontar inventario.
+          Antes de activarlo, registra las recetas y haz el conteo de apertura en Gestión.</p>
+        <p id="pendientes-control" class="notice" role="status" hidden></p>
         <h3>Comprobante</h3>
         <label>Aviso de privacidad<textarea name="aviso_privacidad" maxlength="600" rows="4">{{ config.aviso_privacidad }}</textarea></label>
         <p class="muted">Se imprime en los comprobantes con datos del cliente. Cada comprobante conserva el texto vigente al cobrar.</p>
@@ -241,7 +247,7 @@
 {{ insumos|json_script:'insumos-json' }}
 {{ config_json|json_script:'config-json' }}
 {{ permisos_lista|json_script:'permisos-json' }}
-<script defer src="{% static 'caja/caja.js' %}?v=caja-sri-1"></script>
+<script defer src="{% static 'caja/caja.js' %}?v=tarjetas-1"></script>
 <script defer src="{% static 'caja/tablet.js' %}"></script>
 </body>
 </html>

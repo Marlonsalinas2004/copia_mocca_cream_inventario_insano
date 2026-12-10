@@ -56,9 +56,33 @@ def receta_para(producto, variante):
     return (particular or list(producto.receta.all())) + empaque
 
 
+# El SRI no admite facturas a consumidor final por más de 50 USD: desde ese monto se identifica al comprador.
+LIMITE_CONSUMIDOR_FINAL = 5000
+
+
 def exige_receta():
-    """Por defecto solo se vende lo que tiene receta: así cada venta descuenta inventario y se valida el stock."""
+    """Control de inventario. Activado (por defecto), solo se vende lo que tiene receta: cada venta descuenta
+    ingredientes y envases y se bloquea si falta stock. Desactivado (modo simple), basta con que el producto,
+    su categoría y su variante estén activos: la venta no valida ni descuenta inventario."""
     return Configuracion.objects.filter(pk=1).values_list('exigir_receta', flat=True).first() is not False
+
+
+def pendientes_control(ctx):
+    """Lo que falta para que el control de inventario no deje productos sin poder venderse."""
+    productos = Producto.objects.filter(empresa=ctx.empresa, activo=True, familia__activo=True).exclude(
+        tipo=TipoProducto.TOPPING).prefetch_related('receta__insumo', 'variantes__receta__insumo', 'variantes__tamano__empaques__insumo')
+    sin_receta, usados = [], {}
+    for producto in productos:
+        for variante in producto.variantes.all():
+            if not variante.activo:
+                continue
+            if not (list(variante.receta.all()) or list(producto.receta.all())):
+                sin_receta.append(nombre_linea(producto, variante))
+            for ingrediente in receta_para(producto, variante):
+                usados[ingrediente.insumo_id] = ingrediente.insumo
+    saldos = saldos_local(ctx.local, usados)
+    sin_stock = sorted(insumo.nombre for pk, insumo in usados.items() if saldos.get(pk, 0) <= 0)
+    return {'sin_receta': sin_receta, 'sin_stock': sin_stock}
 
 
 def nombre_linea(producto, variante):
@@ -72,7 +96,7 @@ def consumir(receta, cantidad, insumos, consumo):
         consumo[ingrediente.insumo_id] += ingrediente.cantidad * cantidad
 
 
-def seleccionar_extras(producto, variante, ids_opciones, ids_toppings):
+def seleccionar_extras(producto, variante, ids_opciones, ids_toppings, controlar=True):
     grupos = [rel.grupo for rel in producto.grupos_asignados.all()]
     opciones = {op.pk: op for grupo in grupos for op in grupo.opciones.all()
                 if op.activo and (not op.producto_extra_id or op.producto_extra.activo)}
@@ -92,7 +116,7 @@ def seleccionar_extras(producto, variante, ids_opciones, ids_toppings):
             raise ErrorOperacion(f'Elige entre {grupo.min_seleccion} y {grupo.max_seleccion} opciones de {grupo.nombre}.')
         reparto = grupo.tipo_consumo == 'reparto'
         porcion = variante.porcion_base if variante else Decimal(0)
-        if reparto and n and (porcion <= 0 or any(not op.insumo_id for op in seleccion)):
+        if controlar and reparto and n and (porcion <= 0 or any(not op.insumo_id for op in seleccion)):
             raise ErrorOperacion(f'Configura la porción y los ingredientes de {grupo.nombre}.')
         unidades, resto = divmod(int(porcion * 1000), n) if reparto and n else (0, 0)
         if reparto:
@@ -103,6 +127,8 @@ def seleccionar_extras(producto, variante, ids_opciones, ids_toppings):
                 precio = 0
                 incluidos -= 1
             uso = Decimal(unidades + (indice < resto)) / 1000 if reparto else op.cantidad_consumo
+            if not controlar:
+                uso = Decimal(0)
             extras.append((op, precio, uso))
     if variante and variante.max_sabores and sabores > variante.max_sabores:
         raise ErrorOperacion('La variante supera la cantidad máxima de sabores.')
@@ -125,10 +151,14 @@ def preparar_lineas(ctx, pedido):
         variante = next((v for v in disponibles if v.pk == variante_id), None) if variante_id else next((v for v in disponibles if v.principal), None)
         if variante is None:
             raise ErrorOperacion(f'Selecciona una variante disponible de {producto.nombre}.')
-        extras = seleccionar_extras(producto, variante, opciones, toppings)
+        extras = seleccionar_extras(producto, variante, opciones, toppings, controlar=exigir)
         consumo = Counter()
+        if not exigir:
+            # Modo simple: la venta no toca el inventario.
+            lineas.append((producto, variante, cantidad, extras, consumo))
+            continue
         receta = receta_para(producto, variante)
-        if exigir and not receta:
+        if not receta:
             raise ErrorOperacion(f'{nombre_linea(producto, variante)} no tiene receta registrada. '
                                  'Configúrala en Gestión → Recetas y medidas para poder venderlo.')
         consumir(receta, cantidad, insumos, consumo)
@@ -212,6 +242,9 @@ def confirmar_venta(request, token, metodo, pedido, cotizacion, datos, autorizan
     if cotizacion is not None and cotizacion != total:
         raise ErrorOperacion('El precio cambió. Revisa el total y vuelve a cobrar.')
     comprador = validar_comprador(datos.get('comprador'))
+    if comprador is None and total > LIMITE_CONSUMIDOR_FINAL:
+        raise ErrorOperacion('Las ventas de más de $50,00 no se pueden facturar a consumidor final. '
+                             'Ingresa la cédula o el RUC y el nombre del cliente.')
     pagos, recibido, cambio = validar_pagos(datos.get('pagos'), metodo, total, datos.get('recibido') if datos.get('pagos') or metodo == MetodoPago.EFECTIVO else None)
     cliente, identidad = guardar_cliente(ctx.empresa, comprador)
     venta = anterior or Venta(token=token)

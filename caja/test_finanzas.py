@@ -29,6 +29,22 @@ class FinanzasTest(TestCase):
         pedido = {'token': str(uuid4()), 'pago': 'efectivo', 'pedido': {'1': 1}, 'total': 150}
         return self.client.post('/cobrar/', json.dumps(pedido | datos), content_type='application/json')
 
+    def test_tarjetas_exigen_autorizacion_unica_del_dia(self):
+        tarjeta = lambda forma, referencia: self.cobrar(pago=forma, pagos=[{'forma': forma, 'valor': 150, 'referencia': referencia}])
+        for invalida in ('', '12 34'):
+            respuesta = tarjeta('tarjeta', invalida)
+            self.assertEqual(respuesta.status_code, 409)
+            self.assertIn('número de autorización', respuesta.json()['error'])
+        self.assertEqual(tarjeta('tarjeta', 'ab4821').status_code, 200)
+        pago = Pago.objects.get(referencia='AB4821')
+        self.assertEqual((pago.forma.nombre, pago.forma.codigo_sri), ('Tarjeta de crédito', '19'))
+        repetida = tarjeta('debito', 'AB4821')
+        self.assertEqual(repetida.status_code, 409)
+        self.assertIn('ya se registró hoy', repetida.json()['error'])
+        self.assertEqual(tarjeta('debito', '045821').status_code, 200)
+        self.assertEqual(Pago.objects.get(referencia='045821').forma.codigo_sri, '16')
+        self.assertFalse(MovimientoCaja.objects.filter(venta__pagos__forma__codigo__in=['tarjeta', 'debito']).exists())
+
     def test_cierre_diario_consolida_turnos_y_efectivo_de_pago_mixto(self):
         for tipo, monto in [('ingreso', '20'), ('retiro', '5'), ('gasto', '1')]:
             respuesta = self.operar('movimiento', tipo=tipo, monto=monto, motivo='Prueba', sesion=self.turno.pk)

@@ -1,3 +1,4 @@
+from datetime import date
 import re
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -31,7 +32,7 @@ CATALOGOS = {
     'empresas': ('Empresas', m.Empresa, ['ruc', 'razon_social', 'nombre_comercial', 'direccion_matriz', 'obligado_contabilidad', 'regimen', 'contribuyente_especial', 'agente_retencion']),
     'locales': ('Locales', m.Local, ['empresa', 'codigo', 'nombre', 'direccion', 'activo']),
     'puntos': ('Puntos de emisión', m.PuntoEmision, ['local', 'codigo', 'descripcion', 'activo']),
-    'operadores': ('Operadores', m.Operador, ['usuario', 'nombre', 'rol', 'local', 'activo', 'empresa', 'debe_cambiar_clave']),
+    'operadores': ('Operadores', m.Operador, ['usuario', 'nombre', 'correo', 'rol', 'local', 'activo', 'empresa', 'debe_cambiar_clave']),
     'clientes': ('Clientes', m.Cliente, ['tipo_identificacion', 'identificacion', 'nombre', 'direccion', 'correo', 'telefono']),
     'tipos-identificacion': ('Tipos de identificación', m.TipoIdentificacion, ['codigo_sri', 'nombre']),
     'proveedores': ('Proveedores', m.Proveedor, ['tipo_identificacion', 'identificacion', 'nombre', 'telefono', 'correo', 'activo']),
@@ -354,9 +355,9 @@ def registrar_compra(ctx, datos, filas):
 def anular_venta(ctx, datos, autorizante):
     doc = get_object_or_404(comprobantes_visibles(ctx).select_related('venta', 'punto__local'), pk=datos.get('documento'))
     venta = doc.venta
-    # Separación de funciones: quien registró la venta no puede autorizar su propia anulación.
-    responsable = Autorizacion(ctx, autorizante).exigir('comprobante.anular', excluir={venta.operador_id}, motivo=(
-        'Anular una venta requiere la autorización de Administración, y no puede darla quien registró la venta.'))
+    # Administración anula directamente; Caja necesita el usuario y la clave de una persona de Administración.
+    responsable = Autorizacion(ctx, autorizante).exigir('comprobante.anular', motivo=(
+        'Anular una venta requiere la autorización de Administración.'))
     motivo = (datos.get('motivo') or '').strip()
     if not doc.admite_anulacion or venta.estado != m.Venta.Estado.EMITIDA:
         raise ErrorOperacion('El comprobante no corresponde a una venta que pueda anularse.')
@@ -364,6 +365,26 @@ def anular_venta(ctx, datos, autorizante):
         raise ErrorOperacion('Ingresa un motivo de hasta 300 caracteres para la anulación.')
     if venta.punto_id != ctx.punto.pk:
         raise ErrorOperacion('Selecciona el punto que registró la venta para anularla.')
+    if doc.sri_caja_pruebas:
+        # La anulación interna no llega al SRI: la factura electrónica se anula primero en SRI en línea.
+        if doc.estado_sri != m.ComprobanteElectronico.AUTORIZADO:
+            raise ErrorOperacion('Esta factura aún no está autorizada por el SRI. Espera su autorización para anularla.')
+        if not datos.get('anulada_sri'):
+            raise ErrorOperacion('Primero anula la factura en SRI en línea (Comprobantes electrónicos → Anulación) '
+                                 'y luego confirma aquí que ya lo hiciste.')
+        # Fecha y referencia de la anulación en el portal: dejan rastro para cuadrar con SRI en línea.
+        try:
+            fecha_sri = date.fromisoformat(datos.get('fecha_anulacion_sri') or '')
+        except ValueError:
+            raise ErrorOperacion('Ingresa la fecha en que quedó anulada la factura en SRI en línea.') from None
+        if not doc.fecha_emision <= fecha_sri <= timezone.localdate():
+            raise ErrorOperacion('La fecha de anulación en el SRI debe estar entre la emisión de la factura y hoy.')
+        referencia_sri = (datos.get('referencia_sri') or '').strip()
+        if len(referencia_sri) > 60:
+            raise ErrorOperacion('La referencia de la anulación en el SRI admite hasta 60 caracteres.')
+        anulacion_sri = {'fecha_anulacion_sri': fecha_sri.isoformat(), 'referencia_sri': referencia_sri}
+    else:
+        anulacion_sri = {}
     efectivo = sum(pago.valor for pago in venta.pagos.filter(forma__codigo=m.MetodoPago.EFECTIVO))
     sesion = sesion_abierta(ctx.punto)
     if efectivo and (not sesion or sesion.fecha_operativa != timezone.localdate() or saldo_caja(sesion) < efectivo):
@@ -378,7 +399,7 @@ def anular_venta(ctx, datos, autorizante):
     venta.save(update_fields=['estado'])
     auditar('comprobante.anular', f'Venta {doc.numero} anulada con el registro {nota.numero}: {motivo}', ctx,
             autorizado_por=responsable, venta=venta.pk, factura=doc.pk, nota=nota.pk, total=venta.total_centavos,
-            vendio=venta.operador_id, repuso_inventario=bool(datos.get('reponer')))
+            vendio=venta.operador_id, repuso_inventario=bool(datos.get('reponer')), **anulacion_sri)
     return f'Anulación {nota.numero} registrada.'
 
 

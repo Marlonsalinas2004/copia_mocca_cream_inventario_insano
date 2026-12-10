@@ -29,7 +29,7 @@ from .operaciones import PATRONES_IDENTIFICACION, ErrorOperacion, contexto, dato
 from .peticiones import datos_json, error, error_permiso
 from .permisos import (SECCIONES_GESTION, AutorizacionInvalida, SinPermiso, auditar, permisos_de, requiere, resolver_autorizante,
                        ventas_visibles)
-from .ventas import (calcular_importes, confirmar_venta, exige_receta, identificador_valido, obtener_pedido, preparar_lineas,
+from .ventas import (calcular_importes, confirmar_venta, exige_receta, pendientes_control, identificador_valido, obtener_pedido, preparar_lineas,
                      receta_para)
 from .venta_sri import datos_ride_sri
 
@@ -329,7 +329,10 @@ def ajustes(request):
     ctx.punto.descripcion = config.terminal
     ctx.punto.save(update_fields=['descripcion'])
     auditar('ajustes.guardar', 'Ajustes de la caja actualizados.', ctx, **datos_configuracion(config))
-    return JsonResponse(datos_configuracion(config))
+    respuesta = datos_configuracion(config)
+    if config.exigir_receta:
+        respuesta['pendientes'] = pendientes_control(ctx)
+    return JsonResponse(respuesta)
 
 
 def datos_venta(venta):
@@ -389,8 +392,6 @@ def buscar_cliente(request):
     patron = PATRONES_IDENTIFICACION.get(tipo)
     if not patron or not re.fullmatch(patron, identificacion) or identificacion == '9999999999999':
         return error('Ingresa una identificación completa y válida.')
-    if settings.HELADERIA_CAJA_SRI_PRUEBAS:
-        return JsonResponse({'cliente': None})
     ahora = int(time.time())
     recientes = [marca for marca in request.session.get('consultas_cliente', []) if ahora - marca < VENTANA_CONSULTAS]
     if len(recientes) >= MAX_CONSULTAS_CLIENTE:

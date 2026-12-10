@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import re
 from decimal import Decimal, ROUND_HALF_UP
 from uuid import uuid4
 from xml.etree.ElementTree import Element, SubElement, tostring
@@ -127,6 +128,10 @@ def datos_cliente(cliente):
             'direccion': cliente.direccion, 'telefono': cliente.telefono}
 
 
+# Los pagos con tarjeta exigen el número de autorización del voucher para cuadrarlos con el datáfono.
+PAGOS_CON_TARJETA = (MetodoPago.TARJETA, MetodoPago.DEBITO)
+
+
 def validar_pagos(datos, metodo, total, recibido):
     if datos is None:
         datos = [{'forma': metodo, 'valor': total}]
@@ -146,7 +151,17 @@ def validar_pagos(datos, metodo, total, recibido):
                 or not isinstance(referencia, str) or len(referencia) > 50):
             raise ErrorOperacion('Revisa los importes y referencias de pago.')
         usadas.add(codigo)
-        pagos.append((formas[codigo], valor, referencia.strip()))
+        referencia = referencia.strip()
+        if codigo in PAGOS_CON_TARJETA:
+            referencia = referencia.upper()
+            if not re.fullmatch(r'[A-Z0-9]{4,12}', referencia):
+                raise ErrorOperacion('Ingresa el número de autorización del voucher: de 4 a 12 letras o números, sin espacios.')
+            repetido = Pago.objects.filter(forma__codigo__in=PAGOS_CON_TARJETA, referencia=referencia,
+                                           venta__fecha__date=timezone.localdate()).select_related('venta').first()
+            if repetido:
+                raise ErrorOperacion(f'El número de autorización {referencia} ya se registró hoy en la venta '
+                                     f'#{repetido.venta_id:06d}. Revisa el voucher.')
+        pagos.append((formas[codigo], valor, referencia))
     if sum(valor for _, valor, _ in pagos) != total or (len(pagos) > 1 and any(not valor for _, valor, _ in pagos)):
         raise ErrorOperacion('Los pagos deben sumar exactamente el total de la orden.')
     efectivo = next((valor for forma, valor, _ in pagos if forma.codigo == MetodoPago.EFECTIVO), None)

@@ -23,6 +23,9 @@ class FotosProductoTest(TestCase):
     def test_administracion_puede_reemplazar_foto_sin_cambiar_precio_pendiente(self):
         ingresar(self.client, 'admin')
         producto = Producto.objects.get(codigo='MC-HELADO-SUAVE')
+        # Simula un producto aún sin precio ni publicar (el menú final ya trae precio para el helado).
+        Producto.objects.filter(pk=producto.pk).update(precio_centavos=0, activo=False)
+        producto.refresh_from_db()
         editar = reverse('editar_producto', args=[producto.pk])
         foto_url = reverse('foto_producto', args=[producto.pk])
         datos = json.dumps({'nombre': producto.nombre, 'categoria': producto.categoria, 'precio': 0})
