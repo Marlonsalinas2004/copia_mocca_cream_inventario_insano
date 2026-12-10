@@ -56,6 +56,13 @@ def iva_cero(nodo, base):
     campos(nodo, codigo=2, codigoPorcentaje=0, baseImponible=importe(base), valor='0.00')
 
 
+def descripcion_detalle(detalle):
+    """Nombre del producto con sus adiciones y sabores: el precio unitario las incluye, así que la factura las nombra."""
+    extras = [extra['nombre'] for extra in detalle.toppings if extra.get('nombre')]
+    texto = f"{detalle.nombre} + {', '.join(extras)}" if extras else detalle.nombre
+    return ' '.join(texto.split())[:300]  # El esquema del SRI admite hasta 300 caracteres en una sola línea.
+
+
 def generar_factura_pruebas(venta, detalles, pagos, *, fecha, secuencial, codigo_numerico=None):
     """Construye una factura de pruebas para el emisor RIMPE Negocio Popular con IVA 0 %."""
     punto = venta.punto
@@ -117,7 +124,7 @@ def generar_factura_pruebas(venta, detalles, pagos, *, fecha, secuencial, codigo
             raise ErrorFacturaSRI('Revisa el código, cantidad e importe de los productos.')
         precio_unitario = detalle.precio_centavos + sum(extra['precio'] for extra in detalle.toppings)
         nodo = etree.SubElement(nodos_detalle, 'detalle')
-        campos(nodo, codigoPrincipal=detalle.codigo, descripcion=detalle.nombre, cantidad=detalle.cantidad,
+        campos(nodo, codigoPrincipal=detalle.codigo, descripcion=descripcion_detalle(detalle), cantidad=detalle.cantidad,
                precioUnitario=importe(precio_unitario), descuento=importe(detalle.descuento),
                precioTotalSinImpuesto=importe(detalle.base_imponible))
         impuestos = etree.SubElement(nodo, 'impuestos')

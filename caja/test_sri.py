@@ -329,3 +329,18 @@ class FacturaPruebasSRITest(TestCase):
                 respuesta_xml.close()
             enviar.assert_called_once()
         self.assertEqual(Venta.objects.count(), ventas)
+
+
+class DescripcionDetalleTest(TestCase):
+    def test_la_descripcion_nombra_las_adiciones_cobradas(self):
+        from types import SimpleNamespace
+        from caja.factura_sri import descripcion_detalle
+
+        sin_extras = SimpleNamespace(nombre='Espresso simple', toppings=[])
+        con_extras = SimpleNamespace(nombre='Matcha · Personal', toppings=[{'nombre': 'Vainilla', 'precio': 100},
+                                                                           {'nombre': 'Crema chantilly', 'precio': 100}])
+        self.assertEqual(descripcion_detalle(sin_extras), 'Espresso simple')
+        self.assertEqual(descripcion_detalle(con_extras), 'Matcha · Personal + Vainilla, Crema chantilly')
+        largo = SimpleNamespace(nombre='X' * 290, toppings=[{'nombre': 'Coco\nextra', 'precio': 100}])
+        self.assertEqual(len(descripcion_detalle(largo)), 300)
+        self.assertNotIn('\n', descripcion_detalle(largo))
