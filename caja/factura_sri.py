@@ -1,5 +1,6 @@
 from decimal import Decimal
 import re
+import unicodedata
 from secrets import randbelow
 
 from lxml import etree
@@ -56,11 +57,38 @@ def iva_cero(nodo, base):
     campos(nodo, codigo=2, codigoPorcentaje=0, baseImponible=importe(base), valor='0.00')
 
 
+def una_linea(texto, limite):
+    return ' '.join(texto.split())[:limite]  # El esquema del SRI no admite saltos de línea.
+
+
 def descripcion_detalle(detalle):
-    """Nombre del producto con sus adiciones y sabores: el precio unitario las incluye, así que la factura las nombra."""
-    extras = [extra['nombre'] for extra in detalle.toppings if extra.get('nombre')]
-    texto = f"{detalle.nombre} + {', '.join(extras)}" if extras else detalle.nombre
-    return ' '.join(texto.split())[:300]  # El esquema del SRI admite hasta 300 caracteres en una sola línea.
+    """Nombre del producto con sus opciones sin costo (por ejemplo, el sabor). Las adiciones pagadas van en su propia línea."""
+    gratis = [extra['nombre'] for extra in detalle.toppings if extra.get('nombre') and not extra.get('precio')]
+    return una_linea(f"{detalle.nombre} + {', '.join(gratis)}" if gratis else detalle.nombre, 300)
+
+
+def codigo_adicion(nombre):
+    simple = unicodedata.normalize('NFKD', nombre).encode('ascii', 'ignore').decode().upper()
+    return ('ADI-' + re.sub(r'[^A-Z0-9]+', '-', simple).strip('-'))[:25]
+
+
+def lineas_factura(detalle):
+    """Divide un detalle en el producto y una línea por cada adición pagada, repartiendo su descuento.
+
+    Devuelve (código, descripción, cantidad, precio unitario, descuento, base) en centavos; las bases suman la del detalle.
+    """
+    partes = [(detalle.codigo, descripcion_detalle(detalle), detalle.precio_centavos)]
+    partes += [(codigo_adicion(extra['nombre']), una_linea(f"Adición {extra['nombre']}", 300), extra['precio'])
+               for extra in detalle.toppings if extra.get('precio')]
+    brutos = [detalle.cantidad * precio for *_, precio in partes]
+    total = sum(brutos)
+    lineas, asignado, acumulado = [], 0, 0
+    for (codigo, descripcion, precio), bruto in zip(partes, brutos, strict=True):
+        acumulado += bruto
+        nuevo = detalle.descuento * acumulado // total if total else 0
+        descuento, asignado = nuevo - asignado, nuevo
+        lineas.append((codigo, descripcion, detalle.cantidad, precio, descuento, bruto - descuento))
+    return lineas
 
 
 def generar_factura_pruebas(venta, detalles, pagos, *, fecha, secuencial, codigo_numerico=None):
@@ -122,12 +150,12 @@ def generar_factura_pruebas(venta, detalles, pagos, *, fecha, secuencial, codigo
     for detalle in detalles:
         if not detalle.codigo or detalle.cantidad <= 0 or detalle.importe_centavos - detalle.descuento != detalle.base_imponible:
             raise ErrorFacturaSRI('Revisa el código, cantidad e importe de los productos.')
-        precio_unitario = detalle.precio_centavos + sum(extra['precio'] for extra in detalle.toppings)
-        nodo = etree.SubElement(nodos_detalle, 'detalle')
-        campos(nodo, codigoPrincipal=detalle.codigo, descripcion=descripcion_detalle(detalle), cantidad=detalle.cantidad,
-               precioUnitario=importe(precio_unitario), descuento=importe(detalle.descuento),
-               precioTotalSinImpuesto=importe(detalle.base_imponible))
-        impuestos = etree.SubElement(nodo, 'impuestos')
-        impuesto = etree.SubElement(impuestos, 'impuesto')
-        campos(impuesto, codigo=2, codigoPorcentaje=0, tarifa='0.00', baseImponible=importe(detalle.base_imponible), valor='0.00')
+        for codigo, descripcion, cantidad, precio, descuento_linea, base_linea in lineas_factura(detalle):
+            nodo = etree.SubElement(nodos_detalle, 'detalle')
+            campos(nodo, codigoPrincipal=codigo, descripcion=descripcion, cantidad=cantidad,
+                   precioUnitario=importe(precio), descuento=importe(descuento_linea),
+                   precioTotalSinImpuesto=importe(base_linea))
+            impuestos = etree.SubElement(nodo, 'impuestos')
+            impuesto = etree.SubElement(impuestos, 'impuesto')
+            campos(impuesto, codigo=2, codigoPorcentaje=0, tarifa='0.00', baseImponible=importe(base_linea), valor='0.00')
     return xml

@@ -331,16 +331,33 @@ class FacturaPruebasSRITest(TestCase):
         self.assertEqual(Venta.objects.count(), ventas)
 
 
-class DescripcionDetalleTest(TestCase):
-    def test_la_descripcion_nombra_las_adiciones_cobradas(self):
+class LineasFacturaTest(TestCase):
+    def detalle(self, **datos):
         from types import SimpleNamespace
-        from caja.factura_sri import descripcion_detalle
+        base = {'codigo': 'MC-BUBBLE-TEA', 'nombre': 'Bubble tea · Personal', 'cantidad': 1, 'precio_centavos': 340,
+                'toppings': [], 'descuento': 0}
+        return SimpleNamespace(**(base | datos))
 
-        sin_extras = SimpleNamespace(nombre='Espresso simple', toppings=[])
-        con_extras = SimpleNamespace(nombre='Matcha · Personal', toppings=[{'nombre': 'Vainilla', 'precio': 100},
-                                                                           {'nombre': 'Crema chantilly', 'precio': 100}])
-        self.assertEqual(descripcion_detalle(sin_extras), 'Espresso simple')
-        self.assertEqual(descripcion_detalle(con_extras), 'Matcha · Personal + Vainilla, Crema chantilly')
-        largo = SimpleNamespace(nombre='X' * 290, toppings=[{'nombre': 'Coco\nextra', 'precio': 100}])
-        self.assertEqual(len(descripcion_detalle(largo)), 300)
-        self.assertNotIn('\n', descripcion_detalle(largo))
+    def test_cada_adicion_pagada_va_en_su_propia_linea(self):
+        from caja.factura_sri import lineas_factura
+
+        self.assertEqual(lineas_factura(self.detalle()), [('MC-BUBBLE-TEA', 'Bubble tea · Personal', 1, 340, 0, 340)])
+        extras = [{'nombre': 'Caramelo', 'precio': 100}, {'nombre': 'Crema chantilly', 'precio': 100}]
+        self.assertEqual(lineas_factura(self.detalle(cantidad=2, toppings=extras)), [
+            ('MC-BUBBLE-TEA', 'Bubble tea · Personal', 2, 340, 0, 680),
+            ('ADI-CARAMELO', 'Adición Caramelo', 2, 100, 0, 200),
+            ('ADI-CREMA-CHANTILLY', 'Adición Crema chantilly', 2, 100, 0, 200)])
+
+    def test_opciones_sin_costo_se_nombran_en_el_producto(self):
+        from caja.factura_sri import lineas_factura
+
+        lineas = lineas_factura(self.detalle(nombre='Fruppé · Personal', toppings=[{'nombre': 'Maracuyá', 'precio': 0}]))
+        self.assertEqual([linea[1] for linea in lineas], ['Fruppé · Personal + Maracuyá'])
+
+    def test_el_descuento_se_reparte_sin_perder_centavos(self):
+        from caja.factura_sri import lineas_factura
+
+        lineas = lineas_factura(self.detalle(toppings=[{'nombre': 'Coco', 'precio': 100}], descuento=33))
+        self.assertEqual(sum(linea[4] for linea in lineas), 33)
+        self.assertEqual(sum(linea[5] for linea in lineas), 440 - 33)
+        self.assertTrue(all(0 <= linea[4] <= linea[2] * linea[3] for linea in lineas))

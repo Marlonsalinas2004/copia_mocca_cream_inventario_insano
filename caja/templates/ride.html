@@ -21,6 +21,8 @@
     th, td { text-align: left; padding: 4px 2px; overflow-wrap: anywhere; vertical-align: top; }
     td small { display: block; color: #6b5549; }
     th:last-child, td:last-child { text-align: right; white-space: nowrap; }
+    th { white-space: nowrap; }
+    .sri-detalle td:nth-child(3), .sri-detalle th:nth-child(3) { text-align: right; white-space: nowrap; }
     .total, .fila { display: flex; justify-content: space-between; gap: 8px; }
     .sri-importes h2 { margin: 0 0 5px; font-size: 14px; }
     .sri-importes .fila > :last-child, .sri-importes .total > :last-child { white-space: nowrap; }
@@ -82,7 +84,7 @@
   </section>
   <section aria-label="Detalle">
     {% if sri %}
-    <table><thead><tr><th scope="col">Cant.</th><th scope="col">Producto</th><th scope="col">P. unit.</th><th scope="col">Importe</th></tr></thead><tbody>
+    <table class="sri-detalle"><thead><tr><th scope="col">Cant.</th><th scope="col">Producto</th><th scope="col">P. unit.</th><th scope="col">Importe</th></tr></thead><tbody>
       {% for codigo, nombre, cantidad, precio, descuento_linea, importe in sri.detalles %}
       <tr><td>{{ cantidad }}</td><td>{{ nombre }}<small>{{ codigo }}{% if descuento_linea != '0,00' %} · Descuento ${{ descuento_linea }}{% endif %}</small></td><td>${{ precio }}</td><td>${{ importe }}</td></tr>
       {% endfor %}
