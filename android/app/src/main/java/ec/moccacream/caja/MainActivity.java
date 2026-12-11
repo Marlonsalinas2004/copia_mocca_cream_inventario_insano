@@ -34,7 +34,11 @@ import java.net.HttpURLConnection;
 import java.net.Proxy;
 import java.net.URL;
 import java.security.SecureRandom;
+import java.text.SimpleDateFormat;
 import java.util.Collections;
+import java.util.Date;
+import java.util.Locale;
+import java.util.TimeZone;
 
 public final class MainActivity extends Activity {
     private static final int SAVE_DOCUMENT = 1;
@@ -42,6 +46,7 @@ public final class MainActivity extends Activity {
     private static final int PORT = 8765;
     private static final String HOST = "127.0.0.1";
     private static final String URL = "http://" + HOST + ":" + PORT + "/";
+    private static final String BACKUP_PATH = "/ajustes/respaldo/";
     private static String serverToken;
     private WebView webView;
     private String downloadUrl;
@@ -133,18 +138,23 @@ public final class MainActivity extends Activity {
             Uri uri = Uri.parse(url);
             String type = documentType(uri);
             if (type != null) {
-                downloadUrl = url;
-                Intent picker = new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                        .addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType(type)
-                        .putExtra(Intent.EXTRA_TITLE, URLUtil.guessFileName(url, disposition, type));
-                startActivityForResult(picker, SAVE_DOCUMENT);
+                chooseDocument(url, type, URLUtil.guessFileName(url, disposition, type));
             }
         });
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                return !isLocal(request.getUrl());
+                Uri uri = request.getUrl();
+                if (!isLocal(uri)) {
+                    return true;
+                }
+                if (request.isForMainFrame() && BACKUP_PATH.equals(uri.getPath())) {
+                    SimpleDateFormat date = new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.ROOT);
+                    date.setTimeZone(TimeZone.getTimeZone("America/Guayaquil"));
+                    chooseDocument(uri.toString(), documentType(uri), "MoccaCream-respaldo-" + date.format(new Date()) + ".zip");
+                    return true;
+                }
+                return false;
             }
 
             @Override
@@ -195,10 +205,22 @@ public final class MainActivity extends Activity {
         if ("/ajustes/respaldo-anterior/".equals(path)) {
             return "application/vnd.sqlite3";
         }
+        if (BACKUP_PATH.equals(path)) {
+            return "application/zip";
+        }
         if (path.startsWith("/gestion/comprobantes/") && path.endsWith("/xml/")) {
             return "application/xml";
         }
         return null;
+    }
+
+    private void chooseDocument(String url, String type, String filename) {
+        downloadUrl = url;
+        Intent picker = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(type)
+                .putExtra(Intent.EXTRA_TITLE, filename);
+        startActivityForResult(picker, SAVE_DOCUMENT);
     }
 
     private void showMessage(int text) {
@@ -251,7 +273,7 @@ public final class MainActivity extends Activity {
             connection = (HttpURLConnection) new URL(source).openConnection(Proxy.NO_PROXY);
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(5000);
-            connection.setReadTimeout(5000);
+            connection.setReadTimeout("application/zip".equals(expectedType) ? 120000 : 5000);
             connection.setRequestProperty("Cookie", cookies);
             int response = connection.getResponseCode();
             String contentType = connection.getContentType();

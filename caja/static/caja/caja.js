@@ -143,7 +143,8 @@ function restaurarPedido() {
       const datos = typeof valor === 'number' ? { producto: Number(clave), cantidad: valor } : valor;
       const producto = productos.get(datos.producto);
       const legadas = (datos.toppings || []).map(extra => producto?.grupos.flatMap(g => g.opciones).find(op => op.extra === extra)?.id).filter(Boolean);
-      const linea = { producto: datos.producto, variante: datos.variante ?? null, cantidad: datos.cantidad, opciones: datos.opciones || legadas };
+      const linea = { ...lineaBase(datos.producto, datos.variante ?? null, datos.opciones || legadas, datos.cantidad_toppings ?? 0),
+        cantidad: datos.cantidad };
       if (intento || lineaDisponible(linea)) pedido.set(claveLinea(linea), linea);
     }
     const medio = medios.find(medio => medio.value === sesion.pago);
@@ -191,21 +192,24 @@ function coincide(producto, filtro) {
 }
 
 function claveLinea(linea) {
-  return `${linea.producto}:${linea.variante ?? ''}:${linea.opciones.join(',')}`;
+  return `${linea.producto}:${linea.variante ?? ''}:${linea.opciones.join(',')}:${linea.cantidad_toppings}`;
 }
 
 function varianteLinea(linea) {
   return productos.get(linea.producto)?.variantes.find(v => linea.variante === null ? v.principal : v.id === linea.variante);
 }
 
-function lineaBase(producto, variante = null, opciones = []) {
-  return { producto, variante, opciones: [...opciones].sort((a, b) => a - b) };
+function lineaBase(producto, variante = null, opciones = [], cantidad_toppings = 0) {
+  return { producto, variante, opciones: [...opciones].sort((a, b) => a - b), cantidad_toppings };
 }
 
 function lineaDisponible(linea) {
   const producto = productos.get(linea.producto);
   const variante = varianteLinea(linea);
   if (!producto?.activo || !producto.categoria_activa || producto.tipo === 'topping' || !variante || linea.opciones.length > 20) return false;
+  const cantidad = linea.cantidad_toppings;
+  if (!Number.isInteger(cantidad) || cantidad < 0 || cantidad > Number(toppingsCantidad.max)
+      || (cantidad && !producto.precio_topping_adicional)) return false;
   let sabores = 0;
   let total = 0;
   for (const grupo of producto.grupos) {
@@ -223,10 +227,11 @@ function precioLinea(linea) {
 }
 
 function extrasLinea(linea) {
+  const producto = productos.get(linea.producto);
   const variante = varianteLinea(linea);
-  let incluidos = variante?.incluidos || 0;
+  let incluidos = producto?.precio_topping_adicional ? 0 : variante?.incluidos || 0;
   const extras = [];
-  for (const grupo of productos.get(linea.producto)?.grupos || []) {
+  for (const grupo of producto?.grupos || []) {
     const opciones = grupo.opciones.filter(opcion => linea.opciones.includes(opcion.id)).sort((a, b) => a.id - b.id);
     const reparto = grupo.tipo === 'reparto';
     const mils = Math.round((variante?.porcion || 0) * 1000);
@@ -238,6 +243,13 @@ function extrasLinea(linea) {
       const receta = recetaExtra.length ? recetaExtra : opcion.insumo && cantidad ? [{ insumo: opcion.insumo, cantidad }] : [];
       extras.push({ ...opcion, precio, receta });
     }
+  }
+  if (producto?.precio_topping_adicional && Number.isInteger(linea.cantidad_toppings)) {
+    const incluidos = Math.min(linea.cantidad_toppings, variante?.incluidos || 0);
+    const adicionales = linea.cantidad_toppings - incluidos;
+    if (incluidos > 0) extras.push({ nombre: plural(incluidos, 'topping incluido', 'toppings incluidos'), precio: 0, receta: [] });
+    if (adicionales > 0) extras.push({ nombre: plural(adicionales, 'topping adicional', 'toppings adicionales'),
+      precio: adicionales * producto.precio_topping_adicional, receta: [] });
   }
   return extras;
 }
@@ -268,7 +280,8 @@ function hayStock(linea, saldos = restantesPedido()) {
 }
 
 function requiereSeleccion(producto) {
-  return producto.variantes.length > 1 || !producto.variantes.some(variante => variante.principal) || producto.grupos.length > 0;
+  return producto.variantes.length > 1 || !producto.variantes.some(variante => variante.principal)
+    || producto.grupos.length > 0 || Boolean(producto.precio_topping_adicional);
 }
 
 function actualizarBotonesCatalogo() {
@@ -716,21 +729,34 @@ function filaMensaje(columnas, mensaje) {
 const toppingsModal = id('toppings-modal');
 const toppingsForm = id('toppings-form');
 const varianteSelect = id('variante-seleccion');
+const toppingsCantidad = id('toppings-cantidad');
 let heladoPersonalizado;
+let cantidadToppingsEditada;
 
 function personalizacionActual() {
   const opciones = [...id('toppings-lista').querySelectorAll('input:checked')].map(campo => Number(campo.value));
   const varianteId = Number(varianteSelect.querySelector('input:checked')?.value);
   const elegida = heladoPersonalizado.variantes.find(v => v.id === varianteId);
-  return lineaBase(heladoPersonalizado.id, elegida?.principal ? null : elegida?.id, opciones);
+  return lineaBase(heladoPersonalizado.id, elegida?.principal ? null : elegida?.id, opciones,
+    heladoPersonalizado.precio_topping_adicional ? toppingsCantidad.valueAsNumber : 0);
 }
 
 function actualizarToppings() {
   const linea = personalizacionActual();
   const saldos = restantesPedido();
   const incluidos = varianteLinea(linea)?.incluidos || 0;
-  id('toppings-incluidos').hidden = !incluidos;
+  const precioAdicional = heladoPersonalizado.precio_topping_adicional;
+  id('toppings-incluidos').hidden = !incluidos || Boolean(precioAdicional);
   id('toppings-incluidos').textContent = plural(incluidos, 'opción incluida', 'opciones incluidas');
+  if (precioAdicional) {
+    const cantidad = linea.cantidad_toppings;
+    const adicionales = Math.max(0, cantidad - incluidos);
+    id('toppings-menos').disabled = cantidad === 0;
+    id('toppings-mas').disabled = cantidad >= Number(toppingsCantidad.max);
+    id('toppings-precio').textContent = `Hasta ${plural(incluidos, 'topping incluido', 'toppings incluidos')}. Cada adicional cuesta ${usd(precioAdicional)}.`;
+    id('toppings-recargo').hidden = !(adicionales > 0) || !toppingsCantidad.validity.valid;
+    id('toppings-recargo').textContent = adicionales > 0 ? `${plural(adicionales, 'adicional', 'adicionales')} · +${usd(adicionales * precioAdicional)}` : '';
+  }
   for (const grupo of id('toppings-lista').querySelectorAll('fieldset')) {
     const marcados = grupo.querySelectorAll('input:checked').length;
     for (const campo of grupo.querySelectorAll('input')) {
@@ -751,6 +777,11 @@ function abrirToppings(producto) {
   const saldos = restantesPedido();
   const disponibles = producto.variantes.filter(v => hayStock(lineaBase(producto.id, v.id), saldos));
   const inicial = disponibles.find(v => v.principal) || disponibles[0];
+  const contarToppings = Boolean(producto.precio_topping_adicional);
+  id('toppings-cantidad-campo').hidden = !contarToppings;
+  toppingsCantidad.disabled = !contarToppings;
+  toppingsCantidad.value = contarToppings ? inicial?.incluidos || 0 : 0;
+  cantidadToppingsEditada = false;
   varianteSelect.replaceChildren(...producto.variantes.map(variante => {
     const opcion = elemento('label', '', 'presentacion');
     const campo = elemento('input');
@@ -786,6 +817,23 @@ function abrirToppings(producto) {
 }
 
 for (const clave of ['cerrar-toppings', 'cancelar-toppings']) id(clave).addEventListener('click', () => toppingsModal.close());
+toppingsCantidad.addEventListener('input', () => {
+  cantidadToppingsEditada = true;
+  actualizarToppings();
+});
+for (const [clave, cambio] of [['toppings-menos', -1], ['toppings-mas', 1]]) {
+  id(clave).addEventListener('click', () => {
+    const cantidad = Math.trunc(toppingsCantidad.valueAsNumber || 0) + cambio;
+    toppingsCantidad.value = Math.min(Number(toppingsCantidad.max), Math.max(0, cantidad));
+    cantidadToppingsEditada = true;
+    actualizarToppings();
+  });
+}
+varianteSelect.addEventListener('change', () => {
+  if (heladoPersonalizado.precio_topping_adicional && !cantidadToppingsEditada) {
+    toppingsCantidad.value = varianteLinea(personalizacionActual())?.incluidos || 0;
+  }
+});
 toppingsForm.addEventListener('change', actualizarToppings);
 toppingsForm.addEventListener('submit', evento => {
   evento.preventDefault();

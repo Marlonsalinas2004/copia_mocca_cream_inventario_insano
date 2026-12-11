@@ -224,6 +224,10 @@ dialog .form-actions { justify-content: flex-end; }
 .recipe-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(70px, 90px) auto; gap: 5px; margin-top: 7px; }
 .recipe-row .icon-button { padding-inline: 8px; }
 .toppings-field { padding: 2px 10px 7px; }
+.toppings-cantidad { margin: 5px 0; }
+.toppings-cantidad input { width: 4.5em; text-align: center; appearance: textfield; }
+.toppings-cantidad input::-webkit-inner-spin-button, .toppings-cantidad input::-webkit-outer-spin-button { appearance: none; }
+.toppings-cantidad button { width: 44px; height: 44px; }
 dialog .topping-option { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 45px; padding: 4px 2px; cursor: pointer; }
 .topping-option + .topping-option { border-top: 1px solid var(--line); }
 .topping-option input { width: 17px; height: 17px; margin: 0; accent-color: var(--brand); }

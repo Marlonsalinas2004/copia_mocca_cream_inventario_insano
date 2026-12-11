@@ -17,6 +17,10 @@ from .operaciones import (
 )
 
 
+def precio_topping_adicional(producto):
+    return 50 if producto.codigo == 'MC-HELADO-SUAVE' else 0
+
+
 def identificador_valido(valor):
     return type(valor) is int and 1 <= valor <= 999_999_999
 
@@ -35,14 +39,16 @@ def obtener_pedido(pedido):
         producto, cantidad = fila.get('producto'), fila.get('cantidad')
         variante = fila.get('variante')
         toppings, opciones = fila.get('toppings', []), fila.get('opciones', [])
+        cantidad_toppings = fila.get('cantidad_toppings', 0)
         if (not identificador_valido(producto) or type(cantidad) is not int or not 1 <= cantidad <= 99
                 or (variante is not None and not identificador_valido(variante))
+                or type(cantidad_toppings) is not int or not 0 <= cantidad_toppings <= 99
                 or not isinstance(toppings, list) or len(toppings) > 4
                 or not isinstance(opciones, list) or len(opciones) > 20
                 or not all(identificador_valido(clave) for clave in toppings + opciones)
                 or len(set(toppings)) != len(toppings) or len(set(opciones)) != len(opciones)):
             raise ValueError
-        clave = (producto, variante, tuple(sorted(toppings)), tuple(sorted(opciones)))
+        clave = (producto, variante, tuple(sorted(toppings)), tuple(sorted(opciones)), cantidad_toppings)
         if clave in lineas:
             raise ValueError
         lineas[clave] = cantidad
@@ -108,7 +114,7 @@ def seleccionar_extras(producto, variante, ids_opciones, ids_toppings, controlar
         raise ErrorOperacion('Una opción ya no está disponible para este producto.')
     extras = []
     sabores = 0
-    incluidos = variante.toppings_incluidos if variante else 0
+    incluidos = variante.toppings_incluidos if variante and not precio_topping_adicional(producto) else 0
     for grupo in grupos:
         seleccion = [opciones[pk] for pk in sorted(seleccionados) if opciones[pk].grupo_id == grupo.pk]
         n = len(seleccion)
@@ -135,6 +141,23 @@ def seleccionar_extras(producto, variante, ids_opciones, ids_toppings, controlar
     return extras
 
 
+def toppings_contados(producto, variante, cantidad):
+    if not cantidad:
+        return []
+    precio = precio_topping_adicional(producto)
+    if not precio:
+        raise ErrorOperacion('Este producto no admite una cantidad de toppings.')
+    incluidos = min(cantidad, variante.toppings_incluidos)
+    adicionales = cantidad - incluidos
+    registro = []
+    if incluidos:
+        nombre = '1 topping incluido' if incluidos == 1 else f'{incluidos} toppings incluidos'
+        registro.append({'nombre': nombre, 'precio': 0})
+    if adicionales:
+        registro.append({'nombre': 'Topping adicional', 'precio': adicionales * precio, 'cantidad': adicionales})
+    return registro
+
+
 def preparar_lineas(ctx, pedido):
     productos = Producto.objects.filter(empresa=ctx.empresa, activo=True, familia__activo=True).select_related('tarifa').prefetch_related(
         'receta__insumo', 'variantes__receta__insumo', 'variantes__tamano__empaques__insumo',
@@ -143,7 +166,7 @@ def preparar_lineas(ctx, pedido):
     exigir = exige_receta()
     insumos = {}
     lineas = []
-    for (pk, variante_id, toppings, opciones), cantidad in pedido.items():
+    for (pk, variante_id, toppings, opciones, cantidad_toppings), cantidad in pedido.items():
         producto = productos.get(pk)
         if not producto or producto.tipo == TipoProducto.TOPPING:
             raise ErrorOperacion('El catálogo cambió. Revisa los productos disponibles.')
@@ -151,11 +174,12 @@ def preparar_lineas(ctx, pedido):
         variante = next((v for v in disponibles if v.pk == variante_id), None) if variante_id else next((v for v in disponibles if v.principal), None)
         if variante is None:
             raise ErrorOperacion(f'Selecciona una variante disponible de {producto.nombre}.')
+        adicionales = toppings_contados(producto, variante, cantidad_toppings)
         extras = seleccionar_extras(producto, variante, opciones, toppings, controlar=exigir)
         consumo = Counter()
         if not exigir:
             # Modo simple: la venta no toca el inventario.
-            lineas.append((producto, variante, cantidad, extras, consumo))
+            lineas.append((producto, variante, cantidad, extras, adicionales, consumo))
             continue
         receta = receta_para(producto, variante)
         if not receta:
@@ -172,7 +196,7 @@ def preparar_lineas(ctx, pedido):
                 insumos[op.insumo_id] = op.insumo
                 consumo[op.insumo_id] += uso * cantidad
             extras_detalle.append((op, precio, uso * cantidad))
-        lineas.append((producto, variante, cantidad, extras_detalle, consumo))
+        lineas.append((producto, variante, cantidad, extras_detalle, adicionales, consumo))
     completo = Counter()
     for *_, consumo in lineas:
         completo.update(consumo)
@@ -185,8 +209,9 @@ def preparar_lineas(ctx, pedido):
 
 
 def calcular_importes(lineas, descuento):
-    brutos = [cantidad * (variante.precio_centavos + sum(precio for _, precio, _ in extras))
-              for _, variante, cantidad, extras, _ in lineas]
+    brutos = [cantidad * (variante.precio_centavos + sum(precio for _, precio, _ in extras)
+                          + sum(topping['precio'] for topping in toppings))
+              for _, variante, cantidad, extras, toppings, _ in lineas]
     total_bruto = sum(brutos)
     if descuento > total_bruto:
         raise ErrorOperacion('El descuento supera el total de los productos.')
@@ -258,14 +283,14 @@ def confirmar_venta(request, token, metodo, pedido, cotizacion, datos, autorizan
     if anterior:
         venta.fecha = timezone.now()
     venta.save()
-    for (producto, variante, cantidad, extras, consumo), (rebaja, base, impuesto) in zip(lineas, importes, strict=True):
+    for (producto, variante, cantidad, extras, toppings, consumo), (rebaja, base, impuesto) in zip(lineas, importes, strict=True):
         mostrar_presentacion = not variante.principal or sum(v.activo for v in producto.variantes.all()) > 1
         nombre = f'{producto.nombre} · {variante.nombre}'[:80] if mostrar_presentacion else producto.nombre
         detalle = Detalle.objects.create(venta=venta, producto=producto, variante=variante, nombre=nombre,
                                          cantidad=cantidad, codigo=producto.codigo, tarifa=producto.tarifa,
                                          precio_centavos=variante.precio_centavos, descuento=rebaja,
                                          base_imponible=base, valor_iva=impuesto,
-                                         toppings=[{'nombre': op.nombre, 'precio': precio} for op, precio, _ in extras])
+                                         toppings=[{'nombre': op.nombre, 'precio': precio} for op, precio, _ in extras] + toppings)
         DetalleOpcion.objects.bulk_create([DetalleOpcion(detalle=detalle, opcion=op, nombre=op.nombre,
                                                 precio_extra=precio, cantidad_consumida=uso) for op, precio, uso in extras])
         for pk, uso in consumo.items():

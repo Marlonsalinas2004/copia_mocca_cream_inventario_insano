@@ -1,5 +1,7 @@
 import json
+import logging
 import re
+import sqlite3
 import time
 from datetime import date
 from decimal import Decimal
@@ -9,7 +11,7 @@ from uuid import UUID, uuid4
 from django import forms
 from django.conf import settings
 from django.core.paginator import Paginator
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Count, Exists, OuterRef, Prefetch, Sum
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, render
@@ -27,11 +29,15 @@ from .models import (
 )
 from .operaciones import PATRONES_IDENTIFICACION, ErrorOperacion, contexto, datos_cliente, dinero, estado_caja
 from .peticiones import datos_json, error, error_permiso
-from .permisos import (SECCIONES_GESTION, AutorizacionInvalida, SinPermiso, auditar, permisos_de, requiere, resolver_autorizante,
-                       ventas_visibles)
+from .permisos import (SECCIONES_GESTION, AutorizacionInvalida, SinPermiso, administra_instalacion, auditar, denegar,
+                       permisos_de, requiere, resolver_autorizante, ventas_visibles)
+from .respaldos import empaquetar_respaldo
 from .ventas import (calcular_importes, confirmar_venta, exige_receta, pendientes_control, identificador_valido, obtener_pedido, preparar_lineas,
-                     receta_para)
+                     precio_topping_adicional, receta_para)
 from .venta_sri import datos_ride_sri
+
+
+logger = logging.getLogger(__name__)
 
 
 class FormularioProducto(forms.Form):
@@ -87,6 +93,28 @@ def descargar_respaldo_anterior(request):
                         content_type='application/vnd.sqlite3')
 
 
+@never_cache
+@require_GET
+@requiere('ajustes.editar')
+def descargar_respaldo(request):
+    ctx = contexto(request)
+    if not administra_instalacion(ctx):
+        return denegar(request, 'El respaldo de toda la instalación requiere la cuenta de Administración principal.', 'ajustes.editar')
+    fecha = timezone.localtime().strftime('%Y-%m-%d_%H-%M-%S')
+    nombre = f'MoccaCream-respaldo-{fecha}.zip'
+    try:
+        archivo = empaquetar_respaldo(connection.settings_dict['NAME'])
+    except (OSError, sqlite3.Error):
+        logger.exception('No se pudo generar el respaldo de la instalación de MoccaCream')
+        return HttpResponse('No se pudo generar el respaldo. Vuelve a intentarlo.', status=503, content_type='text/plain; charset=utf-8')
+    try:
+        auditar('ajustes.respaldo', 'Generó un respaldo de la instalación.', ctx, archivo=nombre)
+    except BaseException:
+        archivo.close()
+        raise
+    return FileResponse(archivo, as_attachment=True, filename=nombre, content_type='application/zip')
+
+
 def datos_configuracion(config):
     return {campo: getattr(config, campo) for campo in FormularioConfiguracion.Meta.fields}
 
@@ -122,6 +150,7 @@ def datos_producto(producto, exigir=None):
         'precio': producto.precio_centavos, 'activo': producto.activo, 'categoria_activa': bool(producto.familia and producto.familia.activo),
         'subcategoria': producto.subcategoria, 'visible_en_menu': producto.visible_en_menu,
         'tipo': producto.tipo, 'codigo': producto.codigo, 'tarifa': producto.tarifa_id,
+        'precio_topping_adicional': precio_topping_adicional(producto),
         'foto': reverse('foto_producto', args=[producto.pk]) if getattr(producto, 'tiene_foto', False) else foto_predeterminada(producto),
         'control': producto.control_inventario,
         'receta': datos_receta(producto.receta.all()), 'grupos': grupos,
@@ -175,6 +204,7 @@ def caja(request):
         'config': config, 'config_json': datos_configuracion(config),
         'permisos_lista': sorted(permisos_de(ctx.operador)),
         'acceso_gestion': any(ctx.puede(permiso) for _, _, permiso in SECCIONES_GESTION),
+        'puede_respaldar': administra_instalacion(ctx),
         'respaldo_disponible': ctx.puede('ajustes.editar') and (ruta := respaldo_anterior()) is not None and ruta.is_file(),
     })
 

@@ -77,17 +77,20 @@ def lineas_factura(detalle):
 
     Devuelve (código, descripción, cantidad, precio unitario, descuento, base) en centavos; las bases suman la del detalle.
     """
-    partes = [(detalle.codigo, descripcion_detalle(detalle), detalle.precio_centavos)]
-    partes += [(codigo_adicion(extra['nombre']), una_linea(f"Adición {extra['nombre']}", 300), extra['precio'])
-               for extra in detalle.toppings if extra.get('precio')]
-    brutos = [detalle.cantidad * precio for *_, precio in partes]
+    partes = [(detalle.codigo, descripcion_detalle(detalle), detalle.cantidad, detalle.precio_centavos)]
+    for extra in detalle.toppings:
+        if extra.get('precio'):
+            unidades = extra.get('cantidad', 1)
+            partes.append((codigo_adicion(extra['nombre']), una_linea(f"Adición {extra['nombre']}", 300),
+                           detalle.cantidad * unidades, extra['precio'] // unidades))
+    brutos = [cantidad * precio for _, _, cantidad, precio in partes]
     total = sum(brutos)
     lineas, asignado, acumulado = [], 0, 0
-    for (codigo, descripcion, precio), bruto in zip(partes, brutos, strict=True):
+    for (codigo, descripcion, cantidad, precio), bruto in zip(partes, brutos, strict=True):
         acumulado += bruto
         nuevo = detalle.descuento * acumulado // total if total else 0
         descuento, asignado = nuevo - asignado, nuevo
-        lineas.append((codigo, descripcion, detalle.cantidad, precio, descuento, bruto - descuento))
+        lineas.append((codigo, descripcion, cantidad, precio, descuento, bruto - descuento))
     return lineas
 
 

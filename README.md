@@ -105,6 +105,12 @@ Los comprobantes con datos del cliente imprimen el **aviso de privacidad** confi
 
 Todas las cajas se conectan a la misma URL. Configura un punto de emisión por cajón físico en **Gestión → Organización → Puntos de emisión**. Este despliegue usa una instancia de la aplicación con SQLite en un volumen persistente del servidor. Incluye ese volumen en los respaldos del hosting.
 
+### Descargar y recuperar un respaldo manual
+
+Desde la cuenta de Administración principal, abre **Ajustes → Respaldo de la caja → Descargar respaldo**. El ZIP lleva la fecha y hora de Ecuador y contiene `moccacream.sqlite3` y los XML que la base guardaba en ese momento. En `xml/`, los comprobantes de pruebas del SRI están separados de los de operación. Las sesiones abiertas quedan fuera de la copia y la descarga se registra en Auditoría.
+
+Guarda el ZIP en un lugar privado fuera del hosting. Para recuperar la instalación, extrae `moccacream.sqlite3`, conserva una copia de la base que vas a reemplazar y detén el servidor mientras colocas el archivo restaurado en la ruta de `HELADERIA_DB`. Arranca MoccaCream con la misma versión o una posterior que pueda aplicar sus migraciones. Conserva aparte los secretos del hosting y el certificado de firma.
+
 El servidor necesita estas variables de entorno.
 
 | Variable | Valor |

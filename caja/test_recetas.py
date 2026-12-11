@@ -6,7 +6,7 @@ from django.test import Client, TestCase
 
 from .apoyo_pruebas import ingresar, preparar_caja_prueba
 from .models import (Configuracion, EmpaqueTamano, Insumo, MovimientoInventario, Opcion, Operador, Producto, RecetaVariante,
-                     RegistroAuditoria, StockLocal, Tamano, Variante)
+                     RegistroAuditoria, StockLocal, Tamano, Variante, Venta)
 
 JSON = {'HTTP_ACCEPT': 'application/json'}
 R = Operador.Rol
@@ -109,6 +109,43 @@ class VentaConInventarioTest(TestCase):
         self.assertEqual(self.vender(3).status_code, 200)
         self.assertFalse(MovimientoInventario.objects.exists())
         self.assertFalse(StockLocal.objects.filter(cantidad__lt=0).exists())
+
+    def test_toppings_de_helado_se_cobran_por_porcion_solo_sobre_el_cupo(self):
+        Configuracion.objects.update_or_create(pk=1, defaults={'exigir_receta': False})
+        helado = Producto.objects.get(codigo='MC-HELADO-SUAVE')
+        for nombre, cupo, base in [('Mediano', 5, 275), ('Grande', 6, 325), ('Extra grande', 8, 375)]:
+            with self.subTest(nombre=nombre):
+                variante = helado.variantes.get(nombre=nombre)
+                pedido = [{'producto': helado.pk, 'variante': variante.pk, 'cantidad': 1, 'cantidad_toppings': cupo},
+                          {'producto': helado.pk, 'variante': variante.pk, 'cantidad': 2, 'cantidad_toppings': cupo + 2}]
+                token = str(uuid4())
+                datos = {'token': token, 'pago': 'efectivo', 'pedido': pedido, 'total': base * 3 + 200}
+                respuesta = self.cajero.post('/cobrar/', json.dumps(datos), content_type='application/json', **JSON)
+                self.assertEqual(respuesta.status_code, 200, respuesta.content)
+                venta = Venta.objects.get(token=token)
+                incluida, extra = venta.detalles.order_by('pk')
+                self.assertEqual(incluida.importe_centavos, base)
+                self.assertEqual(extra.importe_centavos, 2 * (base + 100))
+                self.assertEqual(extra.toppings, [{'nombre': f'{cupo} toppings incluidos', 'precio': 0},
+                                                  {'nombre': 'Topping adicional', 'precio': 100, 'cantidad': 2}])
+                self.assertContains(self.cajero.get(respuesta.json()['ride']), '2 × Topping adicional')
+
+    def test_conteo_de_toppings_valida_el_producto_y_conserva_el_consumo_de_helado(self):
+        helado = Producto.objects.get(codigo='MC-HELADO-SUAVE')
+        variante = helado.variantes.get(nombre='Mediano')
+        self.assertEqual(self.contar(self.admin, {'Helado de vainilla': ('', '500')}).status_code, 302)
+        fila = {'producto': helado.pk, 'variante': variante.pk, 'cantidad': 1, 'cantidad_toppings': 3}
+
+        def cobrar(**cambios):
+            datos = {'token': str(uuid4()), 'pago': 'efectivo', 'pedido': [fila | cambios], 'total': 275}
+            return self.cajero.post('/cobrar/', json.dumps(datos), content_type='application/json', **JSON)
+
+        for invalido in (-1, 2.5, True, 100):
+            self.assertEqual(cobrar(cantidad_toppings=invalido).status_code, 400)
+        otro = cobrar(producto=self.capuchino.pk, variante=self.regular.pk)
+        self.assertContains(otro, 'no admite una cantidad de toppings', status_code=409)
+        self.assertEqual(cobrar().status_code, 200)
+        self.assertEqual(self.saldo('Helado de vainilla'), 350)
 
     def test_activar_el_control_avisa_lo_pendiente_y_vuelve_a_validar_stock(self):
         Configuracion.objects.update_or_create(pk=1, defaults={'exigir_receta': False})

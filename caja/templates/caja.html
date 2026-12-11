@@ -168,6 +168,12 @@
         <p class="muted">Se imprime en los comprobantes con datos del cliente. Cada comprobante conserva el texto vigente al cobrar.</p>
         <div class="form-actions"><button class="primary" type="submit">Guardar ajustes</button><p id="ajustes-estado" class="notice" role="status" hidden></p></div>
       </form>
+      {% if puede_respaldar %}
+      <section class="surface config-form" aria-labelledby="respaldo-actual-titulo">
+        <div><h3 id="respaldo-actual-titulo">Respaldo de la caja</h3><p class="muted">Descarga un ZIP con la base de datos y los XML guardados en esta instalación.</p></div>
+        <div><a class="secondary" href="{% url 'respaldo_actual' %}">Descargar respaldo</a></div>
+      </section>
+      {% endif %}
       {% if respaldo_disponible %}
       <section class="surface config-form">
         <div><h3>Respaldo de la versión anterior</h3><p class="muted">Guarda una copia de las ventas y los demás datos de la base anterior.</p></div>
@@ -206,6 +212,17 @@
   <form id="toppings-form">
     <div class="dialog-head"><h2 id="toppings-titulo"></h2><button class="icon-button" id="cerrar-toppings" type="button" aria-label="Cerrar"><svg aria-hidden="true"><use href="#i-cerrar"/></svg></button></div>
     <fieldset id="variante-campo" class="toppings-field"><legend>Presentación</legend><div id="variante-seleccion" class="presentaciones"></div></fieldset>
+    <fieldset id="toppings-cantidad-campo" class="toppings-field" hidden>
+      <legend>Cantidad de toppings</legend>
+      <div class="quantity toppings-cantidad">
+        <button id="toppings-menos" type="button" aria-label="Quitar un topping"><svg aria-hidden="true"><use href="#i-menos"/></svg></button>
+        <input id="toppings-cantidad" type="number" inputmode="numeric" min="0" max="99" step="1" value="0" required disabled
+               aria-label="Cantidad de toppings" aria-describedby="toppings-precio">
+        <button id="toppings-mas" type="button" aria-label="Agregar un topping"><svg aria-hidden="true"><use href="#i-plus"/></svg></button>
+      </div>
+      <p class="muted" id="toppings-precio"></p>
+      <p id="toppings-recargo" role="status" hidden></p>
+    </fieldset>
     <p class="muted" id="toppings-incluidos" hidden></p>
     <div id="toppings-lista"></div>
     <p id="toppings-estado" class="notice" role="status" hidden></p>

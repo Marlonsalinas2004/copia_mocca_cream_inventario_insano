@@ -25,7 +25,7 @@ from .acceso import validar_clave, validar_pin
 from .peticiones import coincide
 from .operaciones import ErrorOperacion, contexto, dinero, emitir, redondear, saldo_caja, sesion_abierta
 from .permisos import (PERMISOS, PERMISOS_POR_ROL, SECCIONES_GESTION, Autorizacion, AutorizacionInvalida, RequiereAutorizacion, SinPermiso,
-                       auditar, comprobantes_visibles, denegar, requiere, resolver_autorizante)
+                       administra_instalacion, auditar, comprobantes_visibles, denegar, requiere, resolver_autorizante)
 
 
 CATALOGOS = {
@@ -70,7 +70,7 @@ RUTAS_EMPRESA = {
 
 def registros(modelo, ctx):
     filtro = RUTAS_EMPRESA.get(modelo)
-    if ctx.operador.pk == 1 and modelo in (m.Empresa, m.Local, m.PuntoEmision, m.Operador):
+    if administra_instalacion(ctx) and modelo in (m.Empresa, m.Local, m.PuntoEmision, m.Operador):
         return modelo.objects.all()
     if modelo is m.Empresa:
         return modelo.objects.filter(pk=ctx.empresa.pk)

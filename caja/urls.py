@@ -21,6 +21,7 @@ urlpatterns = [
     path('ventas/', views.historial, name='historial'),
     path('finanzas/', finanzas.finanzas, name='finanzas'),
     path('ajustes/', views.ajustes, name='ajustes'),
+    path('ajustes/respaldo/', views.descargar_respaldo, name='respaldo_actual'),
     path('ajustes/respaldo-anterior/', views.descargar_respaldo_anterior, name='respaldo_anterior'),
     path('gestion/', gestion.gestion, name='gestion'),
     path('gestion/comprobantes/<int:pk>/xml/', gestion.xml_demo, name='xml_demo'),

@@ -354,6 +354,18 @@ class LineasFacturaTest(TestCase):
         lineas = lineas_factura(self.detalle(nombre='Fruppé · Personal', toppings=[{'nombre': 'Maracuyá', 'precio': 0}]))
         self.assertEqual([linea[1] for linea in lineas], ['Fruppé · Personal + Maracuyá'])
 
+    def test_toppings_por_cantidad_se_facturan_con_su_precio_unitario(self):
+        from caja.factura_sri import lineas_factura
+
+        toppings = [{'nombre': '5 toppings incluidos', 'precio': 0},
+                    {'nombre': 'Topping adicional', 'precio': 100, 'cantidad': 2}]
+        detalle = self.detalle(codigo='MC-HELADO-SUAVE', nombre='Helado suave · Mediano', cantidad=3,
+                               precio_centavos=275, toppings=toppings)
+        self.assertEqual(lineas_factura(detalle), [
+            ('MC-HELADO-SUAVE', 'Helado suave · Mediano + 5 toppings incluidos', 3, 275, 0, 825),
+            ('ADI-TOPPING-ADICIONAL', 'Adición Topping adicional', 6, 50, 0, 300),
+        ])
+
     def test_el_descuento_se_reparte_sin_perder_centavos(self):
         from caja.factura_sri import lineas_factura
 

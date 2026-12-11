@@ -79,6 +79,10 @@ def tiene(operador, permiso):
     return permiso in permisos_de(operador)
 
 
+def administra_instalacion(ctx):
+    return ctx.operador.pk == 1 and ctx.puede('organizacion.gestionar')
+
+
 # --- Bitácora -------------------------------------------------------------------------------------
 
 def ip_de(request):
