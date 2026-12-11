@@ -22,6 +22,10 @@
     td small { display: block; color: #6b5549; }
     th:last-child, td:last-child { text-align: right; white-space: nowrap; }
     th { white-space: nowrap; }
+    /* Las adiciones se muestran dentro del bloque de su producto. */
+    .sri-detalle tr.producto:not(:first-child) td { border-top: 1px dotted #e4d4c7; padding-top: 7px; }
+    .sri-detalle tr.adicion td { padding-top: 0; font-size: .92em; }
+    .sri-detalle tr.adicion td:nth-child(2) { padding-left: 12px; }
     .sri-detalle td:nth-child(3), .sri-detalle th:nth-child(3) { text-align: right; white-space: nowrap; }
     .total, .fila { display: flex; justify-content: space-between; gap: 8px; }
     .sri-importes h2 { margin: 0 0 5px; font-size: 14px; }
@@ -86,7 +90,8 @@
     {% if sri %}
     <table class="sri-detalle"><thead><tr><th scope="col">Cant.</th><th scope="col">Producto</th><th scope="col">P. unit.</th><th scope="col">Importe</th></tr></thead><tbody>
       {% for codigo, nombre, cantidad, precio, descuento_linea, importe in sri.detalles %}
-      <tr><td>{{ cantidad }}</td><td>{{ nombre }}<small>{{ codigo }}{% if descuento_linea != '0,00' %} · Descuento ${{ descuento_linea }}{% endif %}</small></td><td>${{ precio }}</td><td>${{ importe }}</td></tr>
+      {% if codigo|slice:':4' == 'ADI-' %}<tr class="adicion"><td></td><td>+ {{ nombre|cut:'Adición ' }}{% if descuento_linea != '0,00' %}<small>Descuento ${{ descuento_linea }}</small>{% endif %}</td><td>${{ precio }}</td><td>${{ importe }}</td></tr>
+      {% else %}<tr class="producto"><td>{{ cantidad }}</td><td>{{ nombre }}<small>{{ codigo }}{% if descuento_linea != '0,00' %} · Descuento ${{ descuento_linea }}{% endif %}</small></td><td>${{ precio }}</td><td>${{ importe }}</td></tr>{% endif %}
       {% endfor %}
     </tbody></table>
     {% else %}

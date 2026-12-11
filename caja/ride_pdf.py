@@ -77,15 +77,23 @@ def crear_ride_pdf(comprobante, datos):
         comprador.append(campo('Dirección:', datos['direccionComprador']))
 
     filas = [[Paragraph(c, cabecera) for c in ('Código', 'Descripción', 'Cant.', 'P. unit.', 'Descuento', 'Subtotal')]]
+    # Las adiciones (código ADI-) se muestran dentro del bloque de su producto: mismo fondo, con sangría.
+    estilo = [('BACKGROUND', (0, 0), (-1, 0), CAFE), ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+              ('TOPPADDING', (0, 0), (-1, -1), 6), ('BOTTOMPADDING', (0, 0), (-1, -1), 6)]
+    grupo = -1
     for codigo, descripcion, cantidad, unitario, descuento, neto in datos['detalles']:
-        filas.append([Paragraph(escape(codigo), nota), Paragraph(escape(descripcion), texto),
+        adicion = codigo.startswith('ADI-')
+        if adicion:
+            nombre = Paragraph('&nbsp;&nbsp;&nbsp;+ ' + escape(descripcion.removeprefix('Adición ')), texto)
+            estilo.append(('TOPPADDING', (0, len(filas)), (-1, len(filas)), 0))
+        else:
+            grupo += 1
+            nombre = Paragraph(escape(descripcion), texto)
+        filas.append([Paragraph(escape(codigo), nota), nombre,
                       Paragraph(escape(cantidad), derecha), Paragraph(escape(dinero(unitario)), derecha),
                       Paragraph(escape(dinero(descuento)), derecha), Paragraph(escape(dinero(neto)), derecha)])
-    items = LongTable(filas, repeatRows=1, colWidths=[108, documento.width - 326, 42, 55, 60, 61], style=TableStyle([
-        ('BACKGROUND', (0, 0), (-1, 0), CAFE), ('ROWBACKGROUNDS', (0, 1), (-1, -1), [white, CREMA]),
-        ('VALIGN', (0, 0), (-1, -1), 'TOP'), ('TOPPADDING', (0, 0), (-1, -1), 6),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
-    ]))
+        estilo.append(('BACKGROUND', (0, len(filas) - 1), (-1, len(filas) - 1), CREMA if grupo % 2 else white))
+    items = LongTable(filas, repeatRows=1, colWidths=[108, documento.width - 326, 42, 55, 60, 61], style=TableStyle(estilo))
     pagos = [Paragraph('Forma de pago', etiqueta)]
     for codigo, monto in datos['pagos']:
         pagos.extend([Paragraph(escape(etiqueta_pago_ride(codigo)), texto), campo('Valor pagado:', dinero(monto))])
